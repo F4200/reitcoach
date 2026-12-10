@@ -55,13 +55,24 @@ input[type=file]{display:none}
 #lbar button:disabled{opacity:.35}
 #cd{position:absolute;inset:0;display:grid;place-items:center;font-size:40vmin;font-weight:800;color:var(--sand);background:#000a}
 #start h2{font-size:18px;margin:18px 0 0;color:var(--sand)}
+#unsaved{position:fixed;inset:0;background:#000c;display:grid;place-items:center;padding:16px;z-index:5}
+#unsaved[hidden]{display:none}
+#unsaved .box{background:#222;border:1px solid #555;border-radius:12px;padding:16px;max-width:460px}
+#unsaved .btns2{display:flex;gap:10px;margin-top:12px}#unsaved button{flex:1}
 #start .hint{font-size:14px;color:var(--sand);background:#2a2620;border-radius:8px;padding:8px 10px}
 /* v2.0.1: Querformat (Handy in der Zirkelmitte): Bild frei, Info oben links als eine Zeile, Ansage unten mittig, Tasten schmal rechts */
 html,body{height:100dvh}
 #stage{height:100dvh}
 @media (orientation:landscape){
   #start{overflow:auto;place-items:start center;padding:calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 12px) calc(env(safe-area-inset-left) + 16px)}
-  #start h1{font-size:26px}
+  #start h1{font-size:24px;margin-bottom:6px}
+  #start .card{max-width:900px;width:100%;display:grid;grid-template-columns:1fr 1fr;gap:0 20px;align-items:start}
+  #start p{font-size:14px;margin:0 0 8px}
+  #start .hint{font-size:13px;padding:6px 8px}
+  #start h2{font-size:15px;margin:2px 0 0}
+  #start .btns{gap:6px;margin-top:6px;margin-bottom:8px}
+  #start button,#start label.btn{min-height:44px;font-size:16px}
+  #status{margin-top:4px;font-size:14px}
   #lpanel{top:calc(env(safe-area-inset-top) + 6px);left:calc(env(safe-area-inset-left) + 6px);right:calc(env(safe-area-inset-right) + 110px);width:auto;max-width:max-content;padding:4px 10px;border-radius:8px;background:#0008;font-size:13px;line-height:1.35;display:flex;flex-wrap:nowrap;overflow:hidden;white-space:nowrap}
   #lpanel>div{font-size:13px;font-weight:600;color:var(--ink);flex:0 0 auto}
   #lpanel>div+div::before{content:" · ";color:var(--mute);white-space:pre}
@@ -127,10 +138,14 @@ html,body{height:100dvh}
 
 <div id="start">
   <div class="card">
+    <div class="col">
     <h1>KI-Reitcoach</h1>
     <p>Handy quer halten, Pferd und Reiter ganz im Bild. Kopfhörer der Reiterin mit diesem Handy per Bluetooth verbinden.</p>
     <p>Die Ansagen sind ein Versuch – Sicherheit geht vor, ein Mensch bleibt in der Halle.</p>
     <p class="hint">Safari: Seitenmenü, Symbolleiste ausblenden. Handy vorher mit der Kamera-App ausrichten.</p>
+    <p class="hint">Stromsparmodus aus. Sensor Logger: Kamera, Mikrofon, GPS aus.</p>
+    </div>
+    <div class="col">
     <h2>Lektion 1 (Unterricht nach Plan)</h2>
     <div class="btns">
       <button id="go-lek" class="main">Lektion 1 starten (35 min)</button>
@@ -143,6 +158,13 @@ html,body{height:100dvh}
       <input type="file" id="file" accept="video/*">
     </div>
     <div id="status">Lade Erkennung …</div>
+    </div>
+  </div>
+  <div id="unsaved" hidden>
+    <div class="box">
+      <p id="uv-text">Es gibt noch einen nicht gespeicherten Bericht.</p>
+      <div class="btns2"><button id="uv-dl" class="main">Herunterladen</button><button id="uv-drop">Verwerfen</button></div>
+    </div>
   </div>
 </div>
 

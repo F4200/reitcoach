@@ -9,7 +9,7 @@ const status = t => $('status').textContent = t;
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
 let seg, pose;
-const VERSION = 'v2.0.1-test';
+const VERSION = 'v2.0.2-test';
 let backend = 'CPU';
 const ready = (async () => {
   const opt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
@@ -141,7 +141,7 @@ async function loop() {
     const r = await coach.step(t, vid.videoWidth, vid.videoHeight, getPatch, run);
     last = r; if (K) K.lastFrameW = performance.now(); record(r); sample(r); draw(r); panel(r);
     if (r.msg && K) lessonCorrection(r.msg);
-    else if (r.msg) { banner = { msg: r.msg, w: performance.now() }; say(r.msg[0]); $('cnt').textContent = 'Ansagen: ' + (log.length + 1); log.push({ t: Math.round(t), text: r.msg[0], kind: r.msg[1] }); }
+    else if (r.msg) { banner = { msg: r.msg, w: performance.now() }; say(r.msg[0]); $('cnt').textContent = 'Ansagen: ' + (log.length + 1); log.push({ t: Math.round(t), text: r.msg[0], kind: r.msg[1], code: sIdx[r.msg[0]] || 'TTS' }); }
     n++; const now = performance.now(); if (now - tf > 2000) { $('fps').textContent = (n * 1000 / (now - tf)).toFixed(1) + ' Bilder/s'; n = 0; tf = now; }
     if (!vid.srcObject) { // Datei: nächstes Bild holen, am Ende Bericht
       const nt = t + VIDEO_STEP;
@@ -205,7 +205,7 @@ function panel(r) {
 function stopSession() {
   if (!running) return; // Video-Ende und Stopp-Knopf dürfen nicht beide den Bericht bauen
   running = false; speechSynthesis.cancel(); unlocked = false; try { wake?.release(); } catch { } wake = null;
-  const isL = !!K, HK = isL ? 'rc_lek_hist' : 'rc_hist', LK = isL ? 'rc_lek_last' : 'rc_last';
+  const isL = !!K, HK = isL ? 'rc_lek_hist' : 'rc_u_hist', LK = isL ? 'rc_lek_last' : 'rc_u_last';
   if (isL) { clearInterval(K.timer); clearInterval(K.saveTimer); K.endPT = planT(); if (K.ende !== 'fertig') stopSound(); }
   vid.pause(); vid.srcObject?.getTracks().forEach(t => t.stop());
   const a = stats.ang, mins = (isL ? Math.max(0, K.endPT) / 60 : !vid.srcObject && isFinite(vid.currentTime) ? vid.currentTime / 60 : (Date.now() - stats.start) / 60000).toFixed(1);
@@ -235,7 +235,7 @@ function stopSession() {
     '<h3>Anteil der Zeit mit Fehler je Bereich</h3><table>' + Object.entries(share).map(([c, v]) => `<tr><td>${CAT[c][0]}</td><td>${v} %${trend(v, prev?.share?.[c], 'down')}</td></tr>`).join('') + '</table>' +
     '<h3>Häufigste Korrekturen</h3><table>' + Object.entries(cnt).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<tr><td>${k}</td><td>${v}×</td></tr>`).join('') + '</table>' +
     '<h3>Verlauf (letzte Einheiten)</h3><table><tr><td>Datum</td><td>Punkte · hinter Senkr. · Min</td></tr>' + hist.slice(-8).reverse().map(h => `<tr><td>${h.d} (${h.src || 'Live'})${h.rating ? ' ★' + h.rating : ''}</td><td>${h.score ?? '–'} · ${h.behind ?? '–'} % · ${h.mins}</td></tr>`).join('') + '</table>' +
-    (isL ? lessonHtml() : '<h3>Alle Ansagen</h3><table>' + log.map(l => `<tr><td>${l.text}</td><td>${l.t} s</td></tr>`).join('') + '</table>');
+    (isL ? lessonHtml() : '<h3>Alle Ansagen</h3><table>' + log.map(l => `<tr><td>${l.code ? l.code + ' · ' : ''}${l.text}</td><td>${l.t} s</td></tr>`).join('') + '</table>');
   $('rep').insertAdjacentHTML('beforeend', '<h3>War es hilfreich für die Reiterin?</h3><div id="rate" style="display:flex;gap:8px;flex-wrap:wrap">' + [1, 2, 3, 4, 5].map(n => `<button data-n="${n}">${n}</button>`).join('') + '</div><div id="rate-info" style="color:#9a958b;margin-top:6px">1 = gar nicht, 5 = sehr</div>');
   lastSum = sum; lastHist = hist;
   $('rate').onclick = e => { const n = +e.target.dataset?.n; if (!n) return; sum.rating = n; try { localStorage.setItem(HK, JSON.stringify(hist)); } catch { } $('rate-info').textContent = 'Gespeichert: ' + n + ' von 5'; };
@@ -256,7 +256,7 @@ async function sendData(data, auto) {
   const u = URL.createObjectURL(file), l = document.createElement('a'); l.href = u; l.download = name; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
   if (!auto) markSent(data);
 }
-function markSent(data) { data.sent = true; const key = data.lektion ? 'rc_lek_last' : 'rc_last'; try { const d = JSON.parse(localStorage.getItem(key) || 'null'); if (d && d.summary?.d === data.summary?.d) { d.sent = true; localStorage.setItem(key, JSON.stringify(d)); } } catch { } }
+function markSent(data) { data.sent = true; const key = data.lektion ? 'rc_lek_last' : 'rc_u_last'; try { const d = JSON.parse(localStorage.getItem(key) || 'null'); if (d && d.summary?.d === data.summary?.d) { d.sent = true; localStorage.setItem(key, JSON.stringify(d)); } } catch { } }
 function store(key, d) { try { localStorage.setItem(key, JSON.stringify(d)); } catch { try { localStorage.setItem(key, JSON.stringify({ ...d, lernmodus: null, gekuerzt: true })); } catch { try { localStorage.removeItem(key); } catch { } } } }
 // nur herunterladen (kein Teilen-Menü), danach als gespeichert markieren
 function download(data) {
@@ -264,20 +264,24 @@ function download(data) {
   const u = URL.createObjectURL(new File([JSON.stringify(data, null, 1)], name, { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = name; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
   markSent(data);
 }
-// beim Start: gibt es noch einen nicht gespeicherten Bericht?
+// beim Start: gibt es noch einen nicht gespeicherten Bericht? Hinweis mit Herunterladen / Verwerfen (kein Teilen-Fenster)
 async function checkUnsaved() {
-  for (const key of ['rc_lek_last', 'rc_last']) {
+  for (const key of ['rc_lek_last', 'rc_u_last']) {
     let d = null; try { d = JSON.parse(localStorage.getItem(key) || 'null'); } catch { }
     if (!d || d.sent) continue;
     const was = d.lektion ? 'Lektion' + (d.fertig ? '' : ', abgebrochen bei ' + Math.round((d.lektion.plan_zeit_s || 0) / 60) + ' min') : 'Freies Reiten';
     const wann = d.summary?.d || d.lektion?.start_utc?.slice(0, 16).replace('T', ' ') || '';
-    if (confirm('Es gibt noch einen nicht gespeicherten Bericht (' + was + ', ' + wann + ' UTC).\nOK = jetzt herunterladen, Abbrechen = trotzdem starten.')) {
-      if (key === 'rc_last') await sendData(d, false); else download(d);
-    }
+    $('uv-text').textContent = 'Es gibt noch einen nicht gespeicherten Bericht (' + was + ', ' + wann + ' UTC).';
+    $('unsaved').hidden = false;
+    await new Promise(res => {
+      $('uv-dl').onclick = () => { download(d); res(); };            // direkt im Fingertipp (iOS)
+      $('uv-drop').onclick = () => { d.sent = true; d.verworfen = true; store(key, d); res(); };
+    });
+    $('unsaved').hidden = true;
   }
 }
 async function shareReport() {
-  let d = lastData; if (!d) try { d = JSON.parse(localStorage.getItem('rc_last') || 'null'); } catch { }
+  let d = lastData; if (!d) try { d = JSON.parse(localStorage.getItem('rc_u_last') || 'null'); } catch { }
   if (!d) d = { version: VERSION, summary: lastSum, bericht: $('rep').innerText, ansagen: log, lernmodus: learn };
   else { d.summary = lastSum || d.summary; d.bericht = $('rep').innerText || d.bericht; }
   await sendData(d, false);
@@ -347,7 +351,7 @@ function showLesson(t) {
 function lessonCorrection(msg) {
   if (!K.startPerf || K.paused || msg[1] !== 'c') return;
   const n = sIdx[msg[0]], d = bufs[n]?.duration ?? 0.9 + msg[0].length * 0.07, t = planT();
-  if (!K.lek.offer(t, msg[0], d, n || null)) return;
+  if (!K.lek.offer(t, msg[0], d, n || 'TTS')) return; // TTS = keine Tondatei, Sprachausgabe des Handys
   if (playBuf(n) === null) tts(msg[0]);
   noteLesson(K.lek.log[K.lek.log.length - 1]);
 }
@@ -392,7 +396,7 @@ function lessonHtml() {
     (L.pausen.length ? '<h3>Pausen</h3><table>' + L.pausen.map(p => `<tr><td>bei ${mmss(p.t)}</td><td>${(p.von || '').slice(11, 19)}–${(p.bis || '').slice(11, 19)} UTC</td></tr>`).join('') + '</table>' : '');
 }
 function downloadReport() {
-  let d = lastData; if (!d) try { d = JSON.parse(localStorage.getItem('rc_lek_last') || localStorage.getItem('rc_last') || 'null'); } catch { }
+  let d = lastData; if (!d) try { d = JSON.parse(localStorage.getItem('rc_lek_last') || localStorage.getItem('rc_u_last') || 'null'); } catch { }
   if (!d) return; d.bericht = $('rep').innerText || d.bericht; download(d); $('dl-info').textContent = 'Heruntergeladen.';
 }
 addEventListener('pagehide', () => { if (K && running) saveDraft(); });
