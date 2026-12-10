@@ -1,0 +1,170 @@
+{
+ "name": "Lektion 1 Kurztest",
+ "version": 1,
+ "stand": "2026-12-10",
+ "status": "Trockentest zu Fuß, 5 Minuten",
+ "dauer_s": 300,
+ "regeln": {
+  "max_pro_min": 8,
+  "min_abstand_s": 4,
+  "sperre_nach_phasenansage_s": 6,
+  "galopp_max_s": 90,
+  "phasenansage_vorrang": true,
+  "pause_taste": "stoppt den Plan; Weiter mit 3 s Vorwarnung (F15a, F15b)",
+  "korrekturen_pro_min_max": 3,
+  "namen_in_ansagen": false
+ },
+ "sprechtexte": {
+  "F01": "Die Stunde beginnt. Bitte in den Schritt.",
+  "F02": "Zügel lang, raumgreifend.",
+  "F03": "Zügel aufnehmen.",
+  "F04": "Gleich Trab.",
+  "F05": "Setz dich hin.",
+  "F06": "Antraben.",
+  "F07": "Gleich Schritt.",
+  "F08": "Durchparieren zum Schritt.",
+  "F09": "Handwechsel.",
+  "F10": "Schrittpause, Zügel lang.",
+  "F11": "Gleich Galopp, auf dem Zirkel bleiben.",
+  "F12": "Angaloppieren.",
+  "F13": "Durchparieren zum Trab.",
+  "F14": "Zügel lang. Sehr gut gemacht.",
+  "F15a": "Pause.",
+  "F15b": "Weiter in drei Sekunden.",
+  "F16": "Die Stunde ist zu Ende.",
+  "H01": "Hinten aktivieren.",
+  "H02": "Außen annehmen.",
+  "H03": "Innen loslassen.",
+  "H04": "Fleißig, fleißig.",
+  "H05": "Vorne loslassen.",
+  "H06": "Nicht schneller, fleißiger.",
+  "H07": "Auf dem Zirkel bleiben.",
+  "H08": "Zirkel runder.",
+  "H09": "Mehr um den inneren Schenkel biegen.",
+  "H10": "Lass sie in die Tiefe.",
+  "H11": "Hals lang.",
+  "H12": "Länger sitzen.",
+  "H13": "Brust auf, Schultern zurück.",
+  "H14": "Nicht so fest, lockerer.",
+  "H15": "Ruhig atmen.",
+  "L01": "Sehr gut.",
+  "L02": "Genau.",
+  "L03": "Toll.",
+  "L04": "Jetzt ist es besser.",
+  "L05": "Sehr schön."
+ },
+ "segmente": [
+  {
+   "id": "K1",
+   "start_s": 0,
+   "ende_s": 120,
+   "gang": "Schritt",
+   "hand": "rechts",
+   "phase": "Schritt lösen",
+   "pool_hilfen": [
+    "H11",
+    "H12",
+    "H13",
+    "H15"
+   ],
+   "pool_lob": [
+    "L01"
+   ],
+   "hilfen_pro_min": 3
+  },
+  {
+   "id": "K2",
+   "start_s": 120,
+   "ende_s": 210,
+   "gang": "Trab",
+   "hand": "rechts",
+   "phase": "Trab rechts",
+   "pool_hilfen": [
+    "H01",
+    "H02",
+    "H03",
+    "H04",
+    "H05",
+    "H07",
+    "H08",
+    "H10"
+   ],
+   "pool_lob": [
+    "L01",
+    "L02",
+    "L03",
+    "L04",
+    "L05"
+   ],
+   "hilfen_pro_min": 6
+  },
+  {
+   "id": "K3",
+   "start_s": 210,
+   "ende_s": 300,
+   "gang": "Schritt",
+   "hand": "frei",
+   "phase": "Abreiten",
+   "pool_hilfen": [
+    "H15",
+    "H11"
+   ],
+   "pool_lob": [
+    "L01"
+   ],
+   "hilfen_pro_min": 2
+  }
+ ],
+ "feste_ansagen": [
+  {
+   "t_s": 0,
+   "id": "F01",
+   "text": "Die Stunde beginnt. Bitte in den Schritt."
+  },
+  {
+   "t_s": 20,
+   "id": "F02",
+   "text": "Zügel lang, raumgreifend."
+  },
+  {
+   "t_s": 100,
+   "id": "F03",
+   "text": "Zügel aufnehmen."
+  },
+  {
+   "t_s": 110,
+   "id": "F04",
+   "text": "Gleich Trab."
+  },
+  {
+   "t_s": 116,
+   "id": "F05",
+   "text": "Setz dich hin."
+  },
+  {
+   "t_s": 120,
+   "id": "F06",
+   "text": "Antraben."
+  },
+  {
+   "t_s": 200,
+   "id": "F07",
+   "text": "Gleich Schritt."
+  },
+  {
+   "t_s": 210,
+   "id": "F08",
+   "text": "Durchparieren zum Schritt."
+  },
+  {
+   "t_s": 220,
+   "id": "F14",
+   "text": "Zügel lang. Sehr gut gemacht."
+  },
+  {
+   "t_s": 290,
+   "id": "F16",
+   "text": "Die Stunde ist zu Ende."
+  }
+ ]
+}
