@@ -55,6 +55,25 @@ input[type=file]{display:none}
 #lbar button:disabled{opacity:.35}
 #cd{position:absolute;inset:0;display:grid;place-items:center;font-size:40vmin;font-weight:800;color:var(--sand);background:#000a}
 #start h2{font-size:18px;margin:18px 0 0;color:var(--sand)}
+#start .hint{font-size:14px;color:var(--sand);background:#2a2620;border-radius:8px;padding:8px 10px}
+/* v2.0.1: Querformat (Handy in der Zirkelmitte): Bild frei, Info oben links als eine Zeile, Ansage unten mittig, Tasten schmal rechts */
+html,body{height:100dvh}
+#stage{height:100dvh}
+@media (orientation:landscape){
+  #start{overflow:auto;place-items:start center;padding:calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 12px) calc(env(safe-area-inset-left) + 16px)}
+  #start h1{font-size:26px}
+  #lpanel{top:calc(env(safe-area-inset-top) + 6px);left:calc(env(safe-area-inset-left) + 6px);right:calc(env(safe-area-inset-right) + 110px);width:auto;max-width:max-content;padding:4px 10px;border-radius:8px;background:#0008;font-size:13px;line-height:1.35;display:flex;flex-wrap:nowrap;overflow:hidden;white-space:nowrap}
+  #lpanel>div{font-size:13px;font-weight:600;color:var(--ink);flex:0 0 auto}
+  #lpanel>div+div::before{content:" · ";color:var(--mute);white-space:pre}
+  #l-phase{color:var(--sand)!important;font-weight:800!important}
+  #lpanel>#l-next{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
+  #l-erk,#l-cam,#l-cnt{display:none}
+  .lek #banner{left:50%;right:auto;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 8px);max-width:calc(100% - 260px);padding:4px 12px;border-radius:8px;font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.85}
+  #lbar{left:auto;top:calc(env(safe-area-inset-top) + 6px);bottom:calc(env(safe-area-inset-bottom) + 6px);right:calc(env(safe-area-inset-right) + 6px);width:96px;padding:0;background:none;display:flex;flex-direction:column;gap:8px}
+  #lbar button{min-height:52px;height:52px;padding:0 6px;font-size:16px;font-weight:800;background:#000a;border:1px solid #fff4;color:var(--ink)}
+  #lbar #pause{background:#e9dcc3cc;color:#111}
+  #lbar #ende{margin-top:auto;min-height:52px;font-size:13px;line-height:1.1;background:#5a1d18b3}
+}
 @media (prefers-reduced-motion:no-preference){#banner{transition:opacity .3s}}
 </style>
 </head>
@@ -111,6 +130,7 @@ input[type=file]{display:none}
     <h1>KI-Reitcoach</h1>
     <p>Handy quer halten, Pferd und Reiter ganz im Bild. Kopfhörer der Reiterin mit diesem Handy per Bluetooth verbinden.</p>
     <p>Die Ansagen sind ein Versuch – Sicherheit geht vor, ein Mensch bleibt in der Halle.</p>
+    <p class="hint">Safari: Seitenmenü, Symbolleiste ausblenden. Handy vorher mit der Kamera-App ausrichten.</p>
     <h2>Lektion 1 (Unterricht nach Plan)</h2>
     <div class="btns">
       <button id="go-lek" class="main">Lektion 1 starten (35 min)</button>

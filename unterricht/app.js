@@ -9,7 +9,7 @@ const status = t => $('status').textContent = t;
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
 let seg, pose;
-const VERSION = 'v2.0.0-test';
+const VERSION = 'v2.0.1-test';
 let backend = 'CPU';
 const ready = (async () => {
   const opt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
@@ -338,8 +338,8 @@ function showLesson(t) {
   const i = K.lek.info(t);
   $('l-phase').textContent = K.paused ? 'PAUSE' + (K.resuming ? ' · weiter in 3 s' : '') : i.phase;
   $('l-gang').textContent = i.gang + (i.hand ? ' · Hand ' + i.hand : '');
-  $('l-rest').textContent = 'Rest Abschnitt ' + mmss(i.rest) + ' · Stunde noch ' + mmss(i.total);
-  $('l-next').textContent = i.next ? 'Nächste: „' + i.next.text + '“ in ' + mmss(i.next.in) : 'Nächste: –';
+  $('l-rest').textContent = 'Rest ' + mmss(i.rest) + ' (Stunde ' + mmss(i.total) + ')';
+  $('l-next').textContent = i.next ? 'Nächste in ' + mmss(i.next.in) + ': ' + i.next.text : 'Nächste: –';
   $('l-erk').textContent = 'Erkannter Gang: ' + (K.cam ? (last?.gait || '–') : 'ohne Kamera');
   if (!K.paused) showBanner();
 }
