@@ -1,8 +1,8 @@
 {
  "name": "Lektion 1",
- "version": 2,
+ "version": 3,
  "stand": "2026-12-11",
- "status": "ENTWURF v2, Freigabe erteilt (Option 1, gestrafft)",
+ "status": "v2 gestrafft, längere Sätze (ca. 4–7 Wörter)",
  "dauer_s": 1590,
  "regeln": {
   "max_pro_min": 8,
@@ -62,7 +62,29 @@
   "F27": "Und jetzt galoppieren wir an.",
   "F28": "Jetzt durchparieren zum Trab. Sehr gut.",
   "F29": "Kurze Schrittpause. Zügel etwas länger, lass sie in die Tiefe.",
-  "F30": "Und wieder antraben."
+  "F30": "Und wieder antraben.",
+  "H21": "Hinten aktivieren, schön von hinten treiben.",
+  "H22": "Den äußeren Zügel annehmen, ganz ruhig.",
+  "H23": "Innen loslassen, die Hand wird weich.",
+  "H24": "Fleißig, fleißig, schön vorwärts reiten.",
+  "H25": "Vorne loslassen, lass sie nach vorne.",
+  "H26": "Nicht schneller werden, sondern fleißiger.",
+  "H27": "Bleib schön auf dem Zirkel.",
+  "H28": "Den Zirkel noch etwas runder reiten.",
+  "H30": "Lass sie schön in die Tiefe dehnen.",
+  "H31": "Lass den Hals schön lang werden.",
+  "H32": "Länger sitzen, ganz ruhig mitgehen.",
+  "H33": "Brust auf und die Schultern zurück.",
+  "H34": "Nicht so fest halten, lockerer werden.",
+  "H35": "Ganz ruhig weiter atmen.",
+  "L21": "Sehr gut, genau so weiter.",
+  "L22": "Genau so, das ist richtig.",
+  "L23": "Toll, das sieht gut aus.",
+  "L24": "Jetzt ist es schon viel besser.",
+  "L25": "Sehr schön, das passt so.",
+  "F31": "Jetzt die Zügel langsam aufnehmen.",
+  "F32": "Und jetzt durchparieren zum Schritt.",
+  "F33": "Zügel lang, lass sie schön raumgreifend gehen."
  },
  "segmente": [
   {
@@ -73,15 +95,15 @@
    "hand": "rechts",
    "phase": "Schritt lösen",
    "pool_hilfen": [
-    "H11",
-    "H05",
-    "H10",
-    "H04",
-    "H12"
+    "H31",
+    "H25",
+    "H30",
+    "H24",
+    "H32"
    ],
    "pool_lob": [
-    "L01",
-    "L02"
+    "L21",
+    "L22"
    ],
    "hilfen_pro_min": 2
   },
@@ -93,16 +115,16 @@
    "hand": "links",
    "phase": "Schritt lösen",
    "pool_hilfen": [
-    "H11",
-    "H05",
-    "H10",
-    "H04",
-    "H12"
+    "H31",
+    "H25",
+    "H30",
+    "H24",
+    "H32"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03"
+    "L21",
+    "L22",
+    "L23"
    ],
    "hilfen_pro_min": 2
   },
@@ -114,15 +136,15 @@
    "hand": "rechts",
    "phase": "Aufnehmen",
    "pool_hilfen": [
-    "H02",
-    "H03",
-    "H07",
+    "H22",
+    "H23",
+    "H27",
     "H09",
-    "H01"
+    "H21"
    ],
    "pool_lob": [
-    "L02",
-    "L04"
+    "L22",
+    "L24"
    ],
    "hilfen_pro_min": 3
   },
@@ -134,21 +156,21 @@
    "hand": "rechts",
    "phase": "Trab rechts",
    "pool_hilfen": [
-    "H01",
-    "H02",
-    "H03",
-    "H04",
-    "H05",
-    "H07",
-    "H08",
-    "H10"
+    "H21",
+    "H22",
+    "H23",
+    "H24",
+    "H25",
+    "H27",
+    "H28",
+    "H30"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03",
-    "L04",
-    "L05"
+    "L21",
+    "L22",
+    "L23",
+    "L24",
+    "L25"
    ],
    "hilfen_pro_min": 5
   },
@@ -171,21 +193,21 @@
    "hand": "rechts",
    "phase": "Trab rechts",
    "pool_hilfen": [
-    "H01",
-    "H02",
-    "H03",
-    "H04",
-    "H05",
-    "H07",
-    "H08",
-    "H10"
+    "H21",
+    "H22",
+    "H23",
+    "H24",
+    "H25",
+    "H27",
+    "H28",
+    "H30"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03",
-    "L04",
-    "L05"
+    "L21",
+    "L22",
+    "L23",
+    "L24",
+    "L25"
    ],
    "hilfen_pro_min": 5
   },
@@ -208,21 +230,21 @@
    "hand": "rechts",
    "phase": "Trab rechts",
    "pool_hilfen": [
-    "H01",
-    "H02",
-    "H03",
-    "H04",
-    "H05",
-    "H07",
-    "H08",
-    "H10"
+    "H21",
+    "H22",
+    "H23",
+    "H24",
+    "H25",
+    "H27",
+    "H28",
+    "H30"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03",
-    "L04",
-    "L05"
+    "L21",
+    "L22",
+    "L23",
+    "L24",
+    "L25"
    ],
    "hilfen_pro_min": 5
   },
@@ -234,9 +256,9 @@
    "hand": "wechsel",
    "phase": "Pause",
    "pool_hilfen": [
-    "H10",
-    "H11",
-    "H15"
+    "H30",
+    "H31",
+    "H35"
    ],
    "pool_lob": [],
    "hilfen_pro_min": 2
@@ -249,21 +271,21 @@
    "hand": "links",
    "phase": "Trab links",
    "pool_hilfen": [
-    "H01",
-    "H02",
-    "H03",
-    "H04",
-    "H05",
-    "H07",
-    "H08",
-    "H10"
+    "H21",
+    "H22",
+    "H23",
+    "H24",
+    "H25",
+    "H27",
+    "H28",
+    "H30"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03",
-    "L04",
-    "L05"
+    "L21",
+    "L22",
+    "L23",
+    "L24",
+    "L25"
    ],
    "hilfen_pro_min": 5
   },
@@ -286,21 +308,21 @@
    "hand": "links",
    "phase": "Trab links",
    "pool_hilfen": [
-    "H01",
-    "H02",
-    "H03",
-    "H04",
-    "H05",
-    "H07",
-    "H08",
-    "H10"
+    "H21",
+    "H22",
+    "H23",
+    "H24",
+    "H25",
+    "H27",
+    "H28",
+    "H30"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03",
-    "L04",
-    "L05"
+    "L21",
+    "L22",
+    "L23",
+    "L24",
+    "L25"
    ],
    "hilfen_pro_min": 5
   },
@@ -323,21 +345,21 @@
    "hand": "links",
    "phase": "Trab links",
    "pool_hilfen": [
-    "H01",
-    "H02",
-    "H03",
-    "H04",
-    "H05",
-    "H07",
-    "H08",
-    "H10"
+    "H21",
+    "H22",
+    "H23",
+    "H24",
+    "H25",
+    "H27",
+    "H28",
+    "H30"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03",
-    "L04",
-    "L05"
+    "L21",
+    "L22",
+    "L23",
+    "L24",
+    "L25"
    ],
    "hilfen_pro_min": 5
   },
@@ -349,9 +371,9 @@
    "hand": "links",
    "phase": "Pause",
    "pool_hilfen": [
-    "H10",
-    "H11",
-    "H15"
+    "H30",
+    "H31",
+    "H35"
    ],
    "pool_lob": [],
    "hilfen_pro_min": 2
@@ -375,15 +397,15 @@
    "hand": "links",
    "phase": "Galopp",
    "pool_hilfen": [
-    "H04",
-    "H06",
-    "H12",
-    "H14"
+    "H24",
+    "H26",
+    "H32",
+    "H34"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03"
+    "L21",
+    "L22",
+    "L23"
    ],
    "hilfen_pro_min": 4
   },
@@ -395,14 +417,14 @@
    "hand": "links",
    "phase": "Galopp",
    "pool_hilfen": [
-    "H11",
-    "H07",
-    "H01"
+    "H31",
+    "H27",
+    "H21"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03"
+    "L21",
+    "L22",
+    "L23"
    ],
    "hilfen_pro_min": 3
   },
@@ -414,15 +436,15 @@
    "hand": "links",
    "phase": "Galopp",
    "pool_hilfen": [
-    "H04",
-    "H06",
-    "H12",
-    "H14"
+    "H24",
+    "H26",
+    "H32",
+    "H34"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03"
+    "L21",
+    "L22",
+    "L23"
    ],
    "hilfen_pro_min": 4
   },
@@ -445,8 +467,8 @@
    "hand": "wechsel",
    "phase": "Handwechsel",
    "pool_hilfen": [
-    "H10",
-    "H11"
+    "H30",
+    "H31"
    ],
    "pool_lob": [],
    "hilfen_pro_min": 2
@@ -470,15 +492,15 @@
    "hand": "rechts",
    "phase": "Galopp",
    "pool_hilfen": [
-    "H04",
-    "H06",
-    "H12",
-    "H14"
+    "H24",
+    "H26",
+    "H32",
+    "H34"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03"
+    "L21",
+    "L22",
+    "L23"
    ],
    "hilfen_pro_min": 4
   },
@@ -490,14 +512,14 @@
    "hand": "rechts",
    "phase": "Galopp",
    "pool_hilfen": [
-    "H11",
-    "H07",
-    "H01"
+    "H31",
+    "H27",
+    "H21"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03"
+    "L21",
+    "L22",
+    "L23"
    ],
    "hilfen_pro_min": 3
   },
@@ -509,15 +531,15 @@
    "hand": "rechts",
    "phase": "Galopp",
    "pool_hilfen": [
-    "H04",
-    "H06",
-    "H12",
-    "H14"
+    "H24",
+    "H26",
+    "H32",
+    "H34"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03"
+    "L21",
+    "L22",
+    "L23"
    ],
    "hilfen_pro_min": 4
   },
@@ -540,14 +562,14 @@
    "hand": "rechts",
    "phase": "Trab lösend",
    "pool_hilfen": [
-    "H11",
-    "H05",
-    "H10"
+    "H31",
+    "H25",
+    "H30"
    ],
    "pool_lob": [
-    "L01",
-    "L02",
-    "L03"
+    "L21",
+    "L22",
+    "L23"
    ],
    "hilfen_pro_min": 3
   },
@@ -559,13 +581,13 @@
    "hand": "frei",
    "phase": "Abreiten",
    "pool_hilfen": [
-    "H15",
-    "H11",
-    "H10"
+    "H35",
+    "H31",
+    "H30"
    ],
    "pool_lob": [
-    "L01",
-    "L05"
+    "L21",
+    "L25"
    ],
    "hilfen_pro_min": 2
   }
@@ -578,8 +600,8 @@
   },
   {
    "t_s": 10,
-   "id": "F02",
-   "text": "Zügel lang, raumgreifend."
+   "id": "F33",
+   "text": "Zügel lang, lass sie schön raumgreifend gehen."
   },
   {
    "t_s": 55,
@@ -593,8 +615,8 @@
   },
   {
    "t_s": 150,
-   "id": "F03",
-   "text": "Zügel aufnehmen."
+   "id": "F31",
+   "text": "Jetzt die Zügel langsam aufnehmen."
   },
   {
    "t_s": 199,
@@ -613,8 +635,8 @@
   },
   {
    "t_s": 285,
-   "id": "F08",
-   "text": "Durchparieren zum Schritt."
+   "id": "F32",
+   "text": "Und jetzt durchparieren zum Schritt."
   },
   {
    "t_s": 297,
@@ -628,8 +650,8 @@
   },
   {
    "t_s": 375,
-   "id": "F08",
-   "text": "Durchparieren zum Schritt."
+   "id": "F32",
+   "text": "Und jetzt durchparieren zum Schritt."
   },
   {
    "t_s": 387,
@@ -673,8 +695,8 @@
   },
   {
    "t_s": 585,
-   "id": "F08",
-   "text": "Durchparieren zum Schritt."
+   "id": "F32",
+   "text": "Und jetzt durchparieren zum Schritt."
   },
   {
    "t_s": 597,
@@ -688,8 +710,8 @@
   },
   {
    "t_s": 675,
-   "id": "F08",
-   "text": "Durchparieren zum Schritt."
+   "id": "F32",
+   "text": "Und jetzt durchparieren zum Schritt."
   },
   {
    "t_s": 687,
@@ -813,8 +835,8 @@
   },
   {
    "t_s": 1350,
-   "id": "F08",
-   "text": "Durchparieren zum Schritt."
+   "id": "F32",
+   "text": "Und jetzt durchparieren zum Schritt."
   },
   {
    "t_s": 1360,
@@ -828,16 +850,137 @@
   }
  ],
  "neue_sounds": {
-  "F20": "Gleich gehen wir in den Trab. Mach dich schwer und setz dich hin.",
-  "F21": "Jetzt gehen wir in den Trab. Antraben.",
-  "F22": "Gleich Schritt. Setz dich hin und parier durch.",
-  "F23": "Jetzt durchparieren zum Schritt. Zügel lang.",
-  "F24": "Gleich Handwechsel nach links.",
-  "F25": "Gleich Handwechsel nach rechts.",
-  "F26": "Gleich geht es in den Galopp. Bleib auf dem Zirkel.",
-  "F27": "Und jetzt galoppieren wir an.",
-  "F28": "Jetzt durchparieren zum Trab. Sehr gut.",
-  "F29": "Kurze Schrittpause. Zügel etwas länger, lass sie in die Tiefe.",
-  "F30": "Und wieder antraben."
+  "F20": {
+   "text": "Gleich gehen wir in den Trab. Mach dich schwer und setz dich hin.",
+   "datei": "s85"
+  },
+  "F21": {
+   "text": "Jetzt gehen wir in den Trab. Antraben.",
+   "datei": "s86"
+  },
+  "F22": {
+   "text": "Gleich Schritt. Setz dich hin und parier durch.",
+   "datei": "s87"
+  },
+  "F23": {
+   "text": "Jetzt durchparieren zum Schritt. Zügel lang.",
+   "datei": "s88"
+  },
+  "F24": {
+   "text": "Gleich Handwechsel nach links.",
+   "datei": "s89"
+  },
+  "F25": {
+   "text": "Gleich Handwechsel nach rechts.",
+   "datei": "s90"
+  },
+  "F26": {
+   "text": "Gleich geht es in den Galopp. Bleib auf dem Zirkel.",
+   "datei": "s91"
+  },
+  "F27": {
+   "text": "Und jetzt galoppieren wir an.",
+   "datei": "s92"
+  },
+  "F28": {
+   "text": "Jetzt durchparieren zum Trab. Sehr gut.",
+   "datei": "s93"
+  },
+  "F29": {
+   "text": "Kurze Schrittpause. Zügel etwas länger, lass sie in die Tiefe.",
+   "datei": "s94"
+  },
+  "F30": {
+   "text": "Und wieder antraben.",
+   "datei": "s95"
+  },
+  "H21": {
+   "text": "Hinten aktivieren, schön von hinten treiben.",
+   "datei": "s96"
+  },
+  "H22": {
+   "text": "Den äußeren Zügel annehmen, ganz ruhig.",
+   "datei": "s97"
+  },
+  "H23": {
+   "text": "Innen loslassen, die Hand wird weich.",
+   "datei": "s98"
+  },
+  "H24": {
+   "text": "Fleißig, fleißig, schön vorwärts reiten.",
+   "datei": "s99"
+  },
+  "H25": {
+   "text": "Vorne loslassen, lass sie nach vorne.",
+   "datei": "s100"
+  },
+  "H26": {
+   "text": "Nicht schneller werden, sondern fleißiger.",
+   "datei": "s101"
+  },
+  "H27": {
+   "text": "Bleib schön auf dem Zirkel.",
+   "datei": "s102"
+  },
+  "H28": {
+   "text": "Den Zirkel noch etwas runder reiten.",
+   "datei": "s103"
+  },
+  "H30": {
+   "text": "Lass sie schön in die Tiefe dehnen.",
+   "datei": "s104"
+  },
+  "H31": {
+   "text": "Lass den Hals schön lang werden.",
+   "datei": "s105"
+  },
+  "H32": {
+   "text": "Länger sitzen, ganz ruhig mitgehen.",
+   "datei": "s106"
+  },
+  "H33": {
+   "text": "Brust auf und die Schultern zurück.",
+   "datei": "s107"
+  },
+  "H34": {
+   "text": "Nicht so fest halten, lockerer werden.",
+   "datei": "s108"
+  },
+  "H35": {
+   "text": "Ganz ruhig weiter atmen.",
+   "datei": "s109"
+  },
+  "L21": {
+   "text": "Sehr gut, genau so weiter.",
+   "datei": "s110"
+  },
+  "L22": {
+   "text": "Genau so, das ist richtig.",
+   "datei": "s111"
+  },
+  "L23": {
+   "text": "Toll, das sieht gut aus.",
+   "datei": "s112"
+  },
+  "L24": {
+   "text": "Jetzt ist es schon viel besser.",
+   "datei": "s113"
+  },
+  "L25": {
+   "text": "Sehr schön, das passt so.",
+   "datei": "s114"
+  },
+  "F31": {
+   "text": "Jetzt die Zügel langsam aufnehmen.",
+   "datei": "s115"
+  },
+  "F32": {
+   "text": "Und jetzt durchparieren zum Schritt.",
+   "datei": "s116"
+  },
+  "F33": {
+   "text": "Zügel lang, lass sie schön raumgreifend gehen.",
+   "datei": "s117"
+  }
  }
 }

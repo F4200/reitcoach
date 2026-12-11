@@ -9,7 +9,7 @@ const status = t => $('status').textContent = t;
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
 let seg, pose;
-const VERSION = 'v2.0.3-test';
+const VERSION = 'v2.0.4-test';
 let backend = 'CPU';
 const ready = (async () => {
   const opt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
@@ -83,6 +83,13 @@ function playBuf(n) {
   snd('Ton ok · ' + (++nSaid) + ' Ansagen · ' + actx.state); return b.duration;
 }
 function stopSound() { try { cur?.stop(); } catch { } cur = null; try { speechSynthesis.cancel(); } catch { } }
+// Bluetooth wach halten (nur Lektion und Kurztest): fast unhörbarer Dauerton, damit der Kopfhörer nicht einschläft und das erste Wort fehlt
+let btOsc = null;
+function btStart() { // im Fingertipp aufrufen
+  if (!actx || btOsc) return;
+  try { const o = actx.createOscillator(), g = actx.createGain(); o.type = 'sine'; o.frequency.value = 30; g.gain.value = 0.001; o.connect(g); g.connect(actx.destination); o.start(); btOsc = { o, g }; } catch { btOsc = null; }
+}
+function btStop() { if (!btOsc) return; try { btOsc.o.stop(); btOsc.o.disconnect(); btOsc.g.disconnect(); } catch { } btOsc = null; }
 function keepAlive() { // stiller Dauerton hält Audio und Bluetooth wach
   const b = actx.createBuffer(1, actx.sampleRate, actx.sampleRate), s = actx.createBufferSource(); s.buffer = b; s.loop = true; s.connect(actx.destination); s.start();
 }
@@ -208,7 +215,7 @@ function stopSession() {
   if (!running) return; // Video-Ende und Stopp-Knopf dürfen nicht beide den Bericht bauen
   running = false; speechSynthesis.cancel(); unlocked = false; try { wake?.release(); } catch { } wake = null;
   const isL = !!K, HK = isL ? 'rc_lek_hist' : 'rc_u_hist', LK = isL ? 'rc_lek_last' : 'rc_u_last';
-  if (isL) { clearInterval(K.timer); clearInterval(K.saveTimer); K.endPT = planT(); if (K.ende !== 'fertig') stopSound(); }
+  if (isL) { clearInterval(K.timer); clearInterval(K.saveTimer); K.endPT = planT(); if (K.ende !== 'fertig') stopSound(); btStop(); }
   vid.pause(); vid.srcObject?.getTracks().forEach(t => t.stop());
   const a = stats.ang, mins = (isL ? Math.max(0, K.endPT) / 60 : !vid.srcObject && isFinite(vid.currentTime) ? vid.currentTime / 60 : (Date.now() - stats.start) / 60000).toFixed(1);
   const behind = a.length ? Math.round(100 * a.filter(v => v < -5).length / a.length) : null;
@@ -305,7 +312,7 @@ function noteLesson(e) {
 }
 async function startLesson(file, kennung) {
   K = null; await checkUnsaved();
-  let plan; try { plan = await (await fetch('./' + file, { cache: 'no-cache' })).json(); } catch (e) { status('Plan nicht geladen: ' + e.message); return; }
+  let plan; try { plan = await (await fetch('./' + file, { cache: 'no-cache' })).json(); } catch (e) { status('Plan nicht geladen: ' + e.message); btStop(); return; }
   status('Lade Ansagen …'); await soundsReady;
   try { wake = await navigator.wakeLock?.request('screen'); } catch { }
   let cam = false;
@@ -415,9 +422,9 @@ $('mute').onclick = () => { muted = !muted; $('mute').textContent = muted ? 'Ton
 $('freq').onchange = () => Object.assign(coach.opt, FREQ[$('freq').value]);
 $('test').onclick = () => { unlock(); speak('Hand vor, Nase raus.'); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) { if (K && running) saveDraft(); return; } if (actx) actx.resume(); if (running) navigator.wakeLock?.request('screen').then(w => wake = w).catch(() => { }); });
-$('go-lek').onclick = () => { unlock(true); startLesson('lektion.json', 'lektion1').catch(e => status('Fehler: ' + e.message)); };
-$('go-kurz').onclick = () => { unlock(true); startLesson('lektion_kurz.json', 'lektion1-kurz').catch(e => status('Fehler: ' + e.message)); };
+$('go-lek').onclick = () => { unlock(true); btStart(); startLesson('lektion.json', 'lektion1').catch(e => { btStop(); status('Fehler: ' + e.message); }); };
+$('go-kurz').onclick = () => { unlock(true); btStart(); startLesson('lektion_kurz.json', 'lektion1-kurz').catch(e => { btStop(); status('Fehler: ' + e.message); }); };
 $('pause').onclick = pauseLesson; $('weiter').onclick = resumeLesson; $('ende').onclick = endLesson; $('dl').onclick = downloadReport;
 $('copy').onclick = () => navigator.clipboard?.writeText($('rep').innerText).catch(() => { });
 $('again').onclick = () => { K = null; lastData = null; $('report').style.display = 'none'; $('start').style.display = 'grid'; status('Bereit.'); };
-window.__state = () => ({ t: planT(), lek: K?.lek?.log, log, frames: stats?.frames, horse: stats?.horse, fps: $('fps').textContent, gait: last?.gait, ang: last?.m?.ang });
+window.__state = () => ({ bt: !!btOsc, t: planT(), lek: K?.lek?.log, log, frames: stats?.frames, horse: stats?.horse, fps: $('fps').textContent, gait: last?.gait, ang: last?.m?.ang });
