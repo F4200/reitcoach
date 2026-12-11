@@ -1,12 +1,12 @@
 {
  "name": "Lektion 1",
- "version": 1,
- "stand": "2026-12-07",
- "status": "ENTWURF, Freigabe offen",
- "dauer_s": 2100,
+ "version": 2,
+ "stand": "2026-12-11",
+ "status": "ENTWURF v2, Freigabe erteilt (Option 1, gestrafft)",
+ "dauer_s": 1590,
  "regeln": {
   "max_pro_min": 8,
-  "min_abstand_s": 4,
+  "min_abstand_s": 3,
   "sperre_nach_phasenansage_s": 6,
   "galopp_max_s": 90,
   "phasenansage_vorrang": true,
@@ -51,67 +51,85 @@
   "L02": "Genau.",
   "L03": "Toll.",
   "L04": "Jetzt ist es besser.",
-  "L05": "Sehr schön."
+  "L05": "Sehr schön.",
+  "F20": "Gleich gehen wir in den Trab. Mach dich schwer und setz dich hin.",
+  "F21": "Jetzt gehen wir in den Trab. Antraben.",
+  "F22": "Gleich Schritt. Setz dich hin und parier durch.",
+  "F23": "Jetzt durchparieren zum Schritt. Zügel lang.",
+  "F24": "Gleich Handwechsel nach links.",
+  "F25": "Gleich Handwechsel nach rechts.",
+  "F26": "Gleich geht es in den Galopp. Bleib auf dem Zirkel.",
+  "F27": "Und jetzt galoppieren wir an.",
+  "F28": "Jetzt durchparieren zum Trab. Sehr gut.",
+  "F29": "Kurze Schrittpause. Zügel etwas länger, lass sie in die Tiefe.",
+  "F30": "Und wieder antraben."
  },
  "segmente": [
   {
    "id": "S1",
    "start_s": 0,
-   "ende_s": 240,
+   "ende_s": 60,
    "gang": "Schritt",
    "hand": "rechts",
    "phase": "Schritt lösen",
    "pool_hilfen": [
     "H11",
-    "H12",
-    "H13",
-    "H15"
+    "H05",
+    "H10",
+    "H04",
+    "H12"
    ],
    "pool_lob": [
-    "L01"
+    "L01",
+    "L02"
    ],
-   "hilfen_pro_min": 3
+   "hilfen_pro_min": 2
   },
   {
    "id": "S2",
-   "start_s": 240,
-   "ende_s": 480,
+   "start_s": 60,
+   "ende_s": 120,
    "gang": "Schritt",
    "hand": "links",
    "phase": "Schritt lösen",
    "pool_hilfen": [
     "H11",
-    "H12",
-    "H13",
-    "H15"
+    "H05",
+    "H10",
+    "H04",
+    "H12"
    ],
    "pool_lob": [
-    "L01"
+    "L01",
+    "L02",
+    "L03"
    ],
-   "hilfen_pro_min": 3
+   "hilfen_pro_min": 2
   },
   {
    "id": "S3",
-   "start_s": 480,
-   "ende_s": 660,
+   "start_s": 120,
+   "ende_s": 210,
    "gang": "Schritt",
-   "hand": "links",
+   "hand": "rechts",
    "phase": "Aufnehmen",
    "pool_hilfen": [
     "H02",
     "H03",
     "H07",
-    "H09"
+    "H09",
+    "H01"
    ],
    "pool_lob": [
-    "L02"
+    "L02",
+    "L04"
    ],
-   "hilfen_pro_min": 4
+   "hilfen_pro_min": 3
   },
   {
-   "id": "T1",
-   "start_s": 660,
-   "ende_s": 830,
+   "id": "R1",
+   "start_s": 210,
+   "ende_s": 285,
    "gang": "Trab",
    "hand": "rechts",
    "phase": "Trab rechts",
@@ -132,25 +150,23 @@
     "L04",
     "L05"
    ],
-   "hilfen_pro_min": 6
+   "hilfen_pro_min": 5
   },
   {
-   "id": "S4",
-   "start_s": 830,
-   "ende_s": 870,
+   "id": "R2",
+   "start_s": 285,
+   "ende_s": 300,
    "gang": "Schritt",
    "hand": "rechts",
    "phase": "Trab rechts",
-   "pool_hilfen": [
-    "H15"
-   ],
+   "pool_hilfen": [],
    "pool_lob": [],
-   "hilfen_pro_min": 1
+   "hilfen_pro_min": 0
   },
   {
-   "id": "T2",
-   "start_s": 870,
-   "ende_s": 1020,
+   "id": "R3",
+   "start_s": 300,
+   "ende_s": 375,
    "gang": "Trab",
    "hand": "rechts",
    "phase": "Trab rechts",
@@ -171,25 +187,64 @@
     "L04",
     "L05"
    ],
-   "hilfen_pro_min": 6
+   "hilfen_pro_min": 5
+  },
+  {
+   "id": "R4",
+   "start_s": 375,
+   "ende_s": 390,
+   "gang": "Schritt",
+   "hand": "rechts",
+   "phase": "Trab rechts",
+   "pool_hilfen": [],
+   "pool_lob": [],
+   "hilfen_pro_min": 0
+  },
+  {
+   "id": "R5",
+   "start_s": 390,
+   "ende_s": 450,
+   "gang": "Trab",
+   "hand": "rechts",
+   "phase": "Trab rechts",
+   "pool_hilfen": [
+    "H01",
+    "H02",
+    "H03",
+    "H04",
+    "H05",
+    "H07",
+    "H08",
+    "H10"
+   ],
+   "pool_lob": [
+    "L01",
+    "L02",
+    "L03",
+    "L04",
+    "L05"
+   ],
+   "hilfen_pro_min": 5
   },
   {
    "id": "P1",
-   "start_s": 1020,
-   "ende_s": 1140,
+   "start_s": 450,
+   "ende_s": 510,
    "gang": "Schritt",
    "hand": "wechsel",
    "phase": "Pause",
    "pool_hilfen": [
+    "H10",
+    "H11",
     "H15"
    ],
    "pool_lob": [],
-   "hilfen_pro_min": 1
+   "hilfen_pro_min": 2
   },
   {
-   "id": "T3",
-   "start_s": 1140,
-   "ende_s": 1310,
+   "id": "L1",
+   "start_s": 510,
+   "ende_s": 585,
    "gang": "Trab",
    "hand": "links",
    "phase": "Trab links",
@@ -210,25 +265,23 @@
     "L04",
     "L05"
    ],
-   "hilfen_pro_min": 6
+   "hilfen_pro_min": 5
   },
   {
-   "id": "S5",
-   "start_s": 1310,
-   "ende_s": 1350,
+   "id": "L2",
+   "start_s": 585,
+   "ende_s": 600,
    "gang": "Schritt",
    "hand": "links",
    "phase": "Trab links",
-   "pool_hilfen": [
-    "H15"
-   ],
+   "pool_hilfen": [],
    "pool_lob": [],
-   "hilfen_pro_min": 1
+   "hilfen_pro_min": 0
   },
   {
-   "id": "T4",
-   "start_s": 1350,
-   "ende_s": 1500,
+   "id": "L3",
+   "start_s": 600,
+   "ende_s": 675,
    "gang": "Trab",
    "hand": "links",
    "phase": "Trab links",
@@ -249,13 +302,65 @@
     "L04",
     "L05"
    ],
-   "hilfen_pro_min": 6
+   "hilfen_pro_min": 5
   },
   {
-   "id": "S6",
-   "start_s": 1500,
-   "ende_s": 1520,
+   "id": "L4",
+   "start_s": 675,
+   "ende_s": 690,
    "gang": "Schritt",
+   "hand": "links",
+   "phase": "Trab links",
+   "pool_hilfen": [],
+   "pool_lob": [],
+   "hilfen_pro_min": 0
+  },
+  {
+   "id": "L5",
+   "start_s": 690,
+   "ende_s": 750,
+   "gang": "Trab",
+   "hand": "links",
+   "phase": "Trab links",
+   "pool_hilfen": [
+    "H01",
+    "H02",
+    "H03",
+    "H04",
+    "H05",
+    "H07",
+    "H08",
+    "H10"
+   ],
+   "pool_lob": [
+    "L01",
+    "L02",
+    "L03",
+    "L04",
+    "L05"
+   ],
+   "hilfen_pro_min": 5
+  },
+  {
+   "id": "P2",
+   "start_s": 750,
+   "ende_s": 810,
+   "gang": "Schritt",
+   "hand": "links",
+   "phase": "Pause",
+   "pool_hilfen": [
+    "H10",
+    "H11",
+    "H15"
+   ],
+   "pool_lob": [],
+   "hilfen_pro_min": 2
+  },
+  {
+   "id": "GLa",
+   "start_s": 810,
+   "ende_s": 830,
+   "gang": "Trab",
    "hand": "links",
    "phase": "Galopp",
    "pool_hilfen": [],
@@ -263,25 +368,9 @@
    "hilfen_pro_min": 0
   },
   {
-   "id": "T5",
-   "start_s": 1520,
-   "ende_s": 1550,
-   "gang": "Trab",
-   "hand": "links",
-   "phase": "Galopp",
-   "pool_hilfen": [
-    "H07",
-    "H01"
-   ],
-   "pool_lob": [
-    "L01"
-   ],
-   "hilfen_pro_min": 4
-  },
-  {
-   "id": "G1",
-   "start_s": 1550,
-   "ende_s": 1625,
+   "id": "GLG1",
+   "start_s": 830,
+   "ende_s": 890,
    "gang": "Galopp",
    "hand": "links",
    "phase": "Galopp",
@@ -296,56 +385,87 @@
     "L02",
     "L03"
    ],
-   "hilfen_pro_min": 5
+   "hilfen_pro_min": 4
   },
   {
-   "id": "T6",
-   "start_s": 1625,
-   "ende_s": 1650,
+   "id": "GLb",
+   "start_s": 890,
+   "ende_s": 940,
    "gang": "Trab",
    "hand": "links",
    "phase": "Galopp",
    "pool_hilfen": [
-    "H11"
+    "H11",
+    "H07",
+    "H01"
    ],
    "pool_lob": [
-    "L02"
+    "L01",
+    "L02",
+    "L03"
    ],
    "hilfen_pro_min": 3
   },
   {
-   "id": "S7",
-   "start_s": 1650,
-   "ende_s": 1740,
-   "gang": "Schritt",
-   "hand": "wechsel",
+   "id": "GLG2",
+   "start_s": 940,
+   "ende_s": 1000,
+   "gang": "Galopp",
+   "hand": "links",
    "phase": "Galopp",
    "pool_hilfen": [
-    "H15"
-   ],
-   "pool_lob": [],
-   "hilfen_pro_min": 1
-  },
-  {
-   "id": "T7",
-   "start_s": 1740,
-   "ende_s": 1770,
-   "gang": "Trab",
-   "hand": "rechts",
-   "phase": "Galopp",
-   "pool_hilfen": [
-    "H07",
-    "H01"
+    "H04",
+    "H06",
+    "H12",
+    "H14"
    ],
    "pool_lob": [
-    "L01"
+    "L01",
+    "L02",
+    "L03"
    ],
    "hilfen_pro_min": 4
   },
   {
-   "id": "G2",
-   "start_s": 1770,
-   "ende_s": 1845,
+   "id": "GLc",
+   "start_s": 1000,
+   "ende_s": 1020,
+   "gang": "Trab",
+   "hand": "links",
+   "phase": "Galopp",
+   "pool_hilfen": [],
+   "pool_lob": [],
+   "hilfen_pro_min": 0
+  },
+  {
+   "id": "P3",
+   "start_s": 1020,
+   "ende_s": 1080,
+   "gang": "Schritt",
+   "hand": "wechsel",
+   "phase": "Handwechsel",
+   "pool_hilfen": [
+    "H10",
+    "H11"
+   ],
+   "pool_lob": [],
+   "hilfen_pro_min": 2
+  },
+  {
+   "id": "GRa",
+   "start_s": 1080,
+   "ende_s": 1100,
+   "gang": "Trab",
+   "hand": "rechts",
+   "phase": "Galopp",
+   "pool_hilfen": [],
+   "pool_lob": [],
+   "hilfen_pro_min": 0
+  },
+  {
+   "id": "GRG1",
+   "start_s": 1100,
+   "ende_s": 1160,
    "gang": "Galopp",
    "hand": "rechts",
    "phase": "Galopp",
@@ -360,36 +480,92 @@
     "L02",
     "L03"
    ],
-   "hilfen_pro_min": 5
+   "hilfen_pro_min": 4
   },
   {
-   "id": "T8",
-   "start_s": 1845,
-   "ende_s": 1870,
+   "id": "GRb",
+   "start_s": 1160,
+   "ende_s": 1210,
    "gang": "Trab",
    "hand": "rechts",
    "phase": "Galopp",
    "pool_hilfen": [
-    "H11"
+    "H11",
+    "H07",
+    "H01"
    ],
    "pool_lob": [
-    "L02"
+    "L01",
+    "L02",
+    "L03"
+   ],
+   "hilfen_pro_min": 3
+  },
+  {
+   "id": "GRG2",
+   "start_s": 1210,
+   "ende_s": 1270,
+   "gang": "Galopp",
+   "hand": "rechts",
+   "phase": "Galopp",
+   "pool_hilfen": [
+    "H04",
+    "H06",
+    "H12",
+    "H14"
+   ],
+   "pool_lob": [
+    "L01",
+    "L02",
+    "L03"
+   ],
+   "hilfen_pro_min": 4
+  },
+  {
+   "id": "GRc",
+   "start_s": 1270,
+   "ende_s": 1290,
+   "gang": "Trab",
+   "hand": "rechts",
+   "phase": "Galopp",
+   "pool_hilfen": [],
+   "pool_lob": [],
+   "hilfen_pro_min": 0
+  },
+  {
+   "id": "TL",
+   "start_s": 1290,
+   "ende_s": 1350,
+   "gang": "Trab",
+   "hand": "rechts",
+   "phase": "Trab lösend",
+   "pool_hilfen": [
+    "H11",
+    "H05",
+    "H10"
+   ],
+   "pool_lob": [
+    "L01",
+    "L02",
+    "L03"
    ],
    "hilfen_pro_min": 3
   },
   {
    "id": "A1",
-   "start_s": 1870,
-   "ende_s": 2100,
+   "start_s": 1350,
+   "ende_s": 1590,
    "gang": "Schritt",
    "hand": "frei",
    "phase": "Abreiten",
    "pool_hilfen": [
     "H15",
-    "H11"
+    "H11",
+    "H10"
    ],
    "pool_lob": [
-    "L01"
+    "L01",
+    "L05"
    ],
    "hilfen_pro_min": 2
   }
@@ -401,219 +577,267 @@
    "text": "Die Stunde beginnt. Bitte in den Schritt."
   },
   {
-   "t_s": 20,
+   "t_s": 10,
    "id": "F02",
    "text": "Zügel lang, raumgreifend."
   },
   {
-   "t_s": 240,
-   "id": "F09",
-   "text": "Handwechsel."
+   "t_s": 55,
+   "id": "F24",
+   "text": "Gleich Handwechsel nach links."
   },
   {
-   "t_s": 480,
+   "t_s": 115,
+   "id": "F25",
+   "text": "Gleich Handwechsel nach rechts."
+  },
+  {
+   "t_s": 150,
    "id": "F03",
    "text": "Zügel aufnehmen."
   },
   {
-   "t_s": 650,
-   "id": "F04",
-   "text": "Gleich Trab."
+   "t_s": 199,
+   "id": "F20",
+   "text": "Gleich gehen wir in den Trab. Mach dich schwer und setz dich hin."
   },
   {
-   "t_s": 656,
-   "id": "F05",
-   "text": "Setz dich hin."
+   "t_s": 210,
+   "id": "F21",
+   "text": "Jetzt gehen wir in den Trab. Antraben."
   },
   {
-   "t_s": 660,
-   "id": "F06",
-   "text": "Antraben."
+   "t_s": 279,
+   "id": "F22",
+   "text": "Gleich Schritt. Setz dich hin und parier durch."
   },
   {
-   "t_s": 820,
-   "id": "F07",
-   "text": "Gleich Schritt."
+   "t_s": 285,
+   "id": "F08",
+   "text": "Durchparieren zum Schritt."
+  },
+  {
+   "t_s": 297,
+   "id": "F30",
+   "text": "Und wieder antraben."
+  },
+  {
+   "t_s": 369,
+   "id": "F22",
+   "text": "Gleich Schritt. Setz dich hin und parier durch."
+  },
+  {
+   "t_s": 375,
+   "id": "F08",
+   "text": "Durchparieren zum Schritt."
+  },
+  {
+   "t_s": 387,
+   "id": "F30",
+   "text": "Und wieder antraben."
+  },
+  {
+   "t_s": 442,
+   "id": "F22",
+   "text": "Gleich Schritt. Setz dich hin und parier durch."
+  },
+  {
+   "t_s": 450,
+   "id": "F23",
+   "text": "Jetzt durchparieren zum Schritt. Zügel lang."
+  },
+  {
+   "t_s": 462,
+   "id": "F24",
+   "text": "Gleich Handwechsel nach links."
+  },
+  {
+   "t_s": 472,
+   "id": "F29",
+   "text": "Kurze Schrittpause. Zügel etwas länger, lass sie in die Tiefe."
+  },
+  {
+   "t_s": 498,
+   "id": "F20",
+   "text": "Gleich gehen wir in den Trab. Mach dich schwer und setz dich hin."
+  },
+  {
+   "t_s": 510,
+   "id": "F21",
+   "text": "Jetzt gehen wir in den Trab. Antraben."
+  },
+  {
+   "t_s": 579,
+   "id": "F22",
+   "text": "Gleich Schritt. Setz dich hin und parier durch."
+  },
+  {
+   "t_s": 585,
+   "id": "F08",
+   "text": "Durchparieren zum Schritt."
+  },
+  {
+   "t_s": 597,
+   "id": "F30",
+   "text": "Und wieder antraben."
+  },
+  {
+   "t_s": 669,
+   "id": "F22",
+   "text": "Gleich Schritt. Setz dich hin und parier durch."
+  },
+  {
+   "t_s": 675,
+   "id": "F08",
+   "text": "Durchparieren zum Schritt."
+  },
+  {
+   "t_s": 687,
+   "id": "F30",
+   "text": "Und wieder antraben."
+  },
+  {
+   "t_s": 742,
+   "id": "F22",
+   "text": "Gleich Schritt. Setz dich hin und parier durch."
+  },
+  {
+   "t_s": 750,
+   "id": "F23",
+   "text": "Jetzt durchparieren zum Schritt. Zügel lang."
+  },
+  {
+   "t_s": 760,
+   "id": "F29",
+   "text": "Kurze Schrittpause. Zügel etwas länger, lass sie in die Tiefe."
+  },
+  {
+   "t_s": 800,
+   "id": "F20",
+   "text": "Gleich gehen wir in den Trab. Mach dich schwer und setz dich hin."
+  },
+  {
+   "t_s": 810,
+   "id": "F21",
+   "text": "Jetzt gehen wir in den Trab. Antraben."
+  },
+  {
+   "t_s": 818,
+   "id": "F26",
+   "text": "Gleich geht es in den Galopp. Bleib auf dem Zirkel."
   },
   {
    "t_s": 830,
-   "id": "F08",
-   "text": "Durchparieren zum Schritt."
+   "id": "F27",
+   "text": "Und jetzt galoppieren wir an."
   },
   {
-   "t_s": 860,
-   "id": "F04",
-   "text": "Gleich Trab."
+   "t_s": 890,
+   "id": "F28",
+   "text": "Jetzt durchparieren zum Trab. Sehr gut."
   },
   {
-   "t_s": 866,
-   "id": "F05",
-   "text": "Setz dich hin."
+   "t_s": 930,
+   "id": "F26",
+   "text": "Gleich geht es in den Galopp. Bleib auf dem Zirkel."
   },
   {
-   "t_s": 870,
-   "id": "F06",
-   "text": "Antraben."
+   "t_s": 940,
+   "id": "F27",
+   "text": "Und jetzt galoppieren wir an."
   },
   {
-   "t_s": 1010,
-   "id": "F07",
-   "text": "Gleich Schritt."
+   "t_s": 1000,
+   "id": "F28",
+   "text": "Jetzt durchparieren zum Trab. Sehr gut."
+  },
+  {
+   "t_s": 1011,
+   "id": "F22",
+   "text": "Gleich Schritt. Setz dich hin und parier durch."
   },
   {
    "t_s": 1020,
-   "id": "F08",
-   "text": "Durchparieren zum Schritt."
+   "id": "F23",
+   "text": "Jetzt durchparieren zum Schritt. Zügel lang."
   },
   {
-   "t_s": 1026,
-   "id": "F10",
-   "text": "Schrittpause, Zügel lang."
+   "t_s": 1045,
+   "id": "F25",
+   "text": "Gleich Handwechsel nach rechts."
   },
   {
-   "t_s": 1040,
-   "id": "F09",
-   "text": "Handwechsel."
+   "t_s": 1070,
+   "id": "F20",
+   "text": "Gleich gehen wir in den Trab. Mach dich schwer und setz dich hin."
   },
   {
-   "t_s": 1130,
-   "id": "F04",
-   "text": "Gleich Trab."
+   "t_s": 1080,
+   "id": "F21",
+   "text": "Jetzt gehen wir in den Trab. Antraben."
   },
   {
-   "t_s": 1136,
-   "id": "F05",
-   "text": "Setz dich hin."
+   "t_s": 1088,
+   "id": "F26",
+   "text": "Gleich geht es in den Galopp. Bleib auf dem Zirkel."
   },
   {
-   "t_s": 1140,
-   "id": "F06",
-   "text": "Antraben."
+   "t_s": 1100,
+   "id": "F27",
+   "text": "Und jetzt galoppieren wir an."
   },
   {
-   "t_s": 1300,
-   "id": "F07",
-   "text": "Gleich Schritt."
+   "t_s": 1160,
+   "id": "F28",
+   "text": "Jetzt durchparieren zum Trab. Sehr gut."
   },
   {
-   "t_s": 1310,
-   "id": "F08",
-   "text": "Durchparieren zum Schritt."
+   "t_s": 1200,
+   "id": "F26",
+   "text": "Gleich geht es in den Galopp. Bleib auf dem Zirkel."
   },
   {
-   "t_s": 1340,
-   "id": "F04",
-   "text": "Gleich Trab."
+   "t_s": 1210,
+   "id": "F27",
+   "text": "Und jetzt galoppieren wir an."
   },
   {
-   "t_s": 1346,
-   "id": "F05",
-   "text": "Setz dich hin."
+   "t_s": 1270,
+   "id": "F28",
+   "text": "Jetzt durchparieren zum Trab. Sehr gut."
+  },
+  {
+   "t_s": 1342,
+   "id": "F22",
+   "text": "Gleich Schritt. Setz dich hin und parier durch."
   },
   {
    "t_s": 1350,
-   "id": "F06",
-   "text": "Antraben."
-  },
-  {
-   "t_s": 1490,
-   "id": "F07",
-   "text": "Gleich Schritt."
-  },
-  {
-   "t_s": 1500,
    "id": "F08",
    "text": "Durchparieren zum Schritt."
   },
   {
-   "t_s": 1510,
-   "id": "F04",
-   "text": "Gleich Trab."
-  },
-  {
-   "t_s": 1520,
-   "id": "F06",
-   "text": "Antraben."
-  },
-  {
-   "t_s": 1540,
-   "id": "F11",
-   "text": "Gleich Galopp, auf dem Zirkel bleiben."
-  },
-  {
-   "t_s": 1550,
-   "id": "F12",
-   "text": "Angaloppieren."
-  },
-  {
-   "t_s": 1625,
-   "id": "F13",
-   "text": "Durchparieren zum Trab."
-  },
-  {
-   "t_s": 1640,
-   "id": "F07",
-   "text": "Gleich Schritt."
-  },
-  {
-   "t_s": 1650,
-   "id": "F08",
-   "text": "Durchparieren zum Schritt."
-  },
-  {
-   "t_s": 1656,
-   "id": "F10",
-   "text": "Schrittpause, Zügel lang."
-  },
-  {
-   "t_s": 1690,
-   "id": "F09",
-   "text": "Handwechsel."
-  },
-  {
-   "t_s": 1730,
-   "id": "F04",
-   "text": "Gleich Trab."
-  },
-  {
-   "t_s": 1740,
-   "id": "F06",
-   "text": "Antraben."
-  },
-  {
-   "t_s": 1760,
-   "id": "F11",
-   "text": "Gleich Galopp, auf dem Zirkel bleiben."
-  },
-  {
-   "t_s": 1770,
-   "id": "F12",
-   "text": "Angaloppieren."
-  },
-  {
-   "t_s": 1845,
-   "id": "F13",
-   "text": "Durchparieren zum Trab."
-  },
-  {
-   "t_s": 1860,
-   "id": "F07",
-   "text": "Gleich Schritt."
-  },
-  {
-   "t_s": 1870,
-   "id": "F08",
-   "text": "Durchparieren zum Schritt."
-  },
-  {
-   "t_s": 1880,
+   "t_s": 1360,
    "id": "F14",
    "text": "Zügel lang. Sehr gut gemacht."
   },
   {
-   "t_s": 2090,
+   "t_s": 1580,
    "id": "F16",
    "text": "Die Stunde ist zu Ende."
   }
- ]
+ ],
+ "neue_sounds": {
+  "F20": "Gleich gehen wir in den Trab. Mach dich schwer und setz dich hin.",
+  "F21": "Jetzt gehen wir in den Trab. Antraben.",
+  "F22": "Gleich Schritt. Setz dich hin und parier durch.",
+  "F23": "Jetzt durchparieren zum Schritt. Zügel lang.",
+  "F24": "Gleich Handwechsel nach links.",
+  "F25": "Gleich Handwechsel nach rechts.",
+  "F26": "Gleich geht es in den Galopp. Bleib auf dem Zirkel.",
+  "F27": "Und jetzt galoppieren wir an.",
+  "F28": "Jetzt durchparieren zum Trab. Sehr gut.",
+  "F29": "Kurze Schrittpause. Zügel etwas länger, lass sie in die Tiefe.",
+  "F30": "Und wieder antraben."
+ }
 }
