@@ -64,10 +64,12 @@ function getPatch(box) {
 let voice = null, muted = false, busyUntil = 0, nSaid = 0, unlocked = false, sIdx = { 'Coach startet.': 's00' };
 // Web Audio: einmal per Fingertipp gestartet, danach dürfen Ansagen jederzeit kommen (iOS)
 try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { } // auch bei Stumm-Schalter
+const KZ_TEXT = { 'Zügel gleichmäßig dran lassen, nicht zupfen.': 'K01' }; // Korrektur-Satz -> Kürzel in index-kuerzel.json
 let actx = null, soundsReady = null, cur = null; const bufs = {}; let KZ = {}; // KZ: Kürzel (F01 …) -> Datei (s47 …)
 async function loadSounds() {
   try { const j = await (await fetch('../sounds/index.json')).json(); sIdx = j;
     try { KZ = await (await fetch('../sounds/index-kuerzel.json')).json(); } catch { KZ = {}; }
+    for (const [txt, k] of Object.entries(KZ_TEXT)) if (KZ[k]) sIdx[txt] = KZ[k]; // Töne nur für die Unterrichtsseite (index.json bleibt wie in v1.9.2)
     const names = [...new Set([...Object.values(j), ...Object.values(KZ)])];
     await Promise.all(names.map(async n => { try { const ab = await (await fetch('../sounds/' + n + '.mp3')).arrayBuffer(); bufs[n] = await actx.decodeAudioData(ab); } catch { } }));
     snd('Ton bereit (' + Object.keys(bufs).length + ' Ansagen geladen)');
