@@ -9,7 +9,7 @@ const status = t => $('status').textContent = t;
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
 let seg, pose;
-const VERSION = 'v2.0.4-test';
+const VERSION = 'v2.0.5-test';
 let backend = 'CPU';
 const ready = (async () => {
   const opt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
@@ -64,7 +64,8 @@ function getPatch(box) {
 let voice = null, muted = false, busyUntil = 0, nSaid = 0, unlocked = false, sIdx = { 'Coach startet.': 's00' };
 // Web Audio: einmal per Fingertipp gestartet, danach dürfen Ansagen jederzeit kommen (iOS)
 try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { } // auch bei Stumm-Schalter
-const KZ_TEXT = { 'Zügel gleichmäßig dran lassen, nicht zupfen.': 'K01' }; // Korrektur-Satz -> Kürzel in index-kuerzel.json
+const KZ_TEXT = { 'Die Zügel ruhig dran lassen, nicht zupfen.': 'K01' }; // Korrektur-Satz -> Kürzel in index-kuerzel.json
+const TEXT_NEU = { 'Zügel gleichmäßig dran lassen, nicht zupfen.': 'Die Zügel ruhig dran lassen, nicht zupfen.' }; // Satz aus core.js -> Satz der Tondatei (core.js bleibt unverändert)
 let actx = null, soundsReady = null, cur = null; const bufs = {}; let KZ = {}; // KZ: Kürzel (F01 …) -> Datei (s47 …)
 async function loadSounds() {
   try { const j = await (await fetch('../sounds/index.json')).json(); sIdx = j;
@@ -149,6 +150,7 @@ async function loop() {
     const t = vid.srcObject ? (performance.now() - t0) / 1000 : vid.currentTime;
     const r = await coach.step(t, vid.videoWidth, vid.videoHeight, getPatch, run);
     last = r; if (K) K.lastFrameW = performance.now(); record(r); sample(r); draw(r); panel(r);
+    if (r.msg && TEXT_NEU[r.msg[0]]) r.msg = [TEXT_NEU[r.msg[0]], r.msg[1]];
     if (r.msg && K) lessonCorrection(r.msg);
     else if (r.msg) { banner = { msg: r.msg, w: performance.now() }; say(r.msg[0]); $('cnt').textContent = 'Ansagen: ' + (log.length + 1); log.push({ t: Math.round(t), text: r.msg[0], kind: r.msg[1], code: sIdx[r.msg[0]] || 'TTS' }); }
     n++; const now = performance.now(); if (now - tf > 2000) { $('fps').textContent = (n * 1000 / (now - tf)).toFixed(1) + ' Bilder/s'; n = 0; tf = now; }
