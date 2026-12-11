@@ -84,7 +84,8 @@
   "L25": "Sehr schön, das passt so.",
   "F31": "Jetzt die Zügel langsam aufnehmen.",
   "F32": "Und jetzt durchparieren zum Schritt.",
-  "F33": "Zügel lang, lass sie schön raumgreifend gehen."
+  "F33": "Zügel lang, lass sie schön raumgreifend gehen.",
+  "F34": "Die Stunde beginnt. Wir starten im Schritt auf der rechten Hand."
  },
  "segmente": [
   {
@@ -595,8 +596,8 @@
  "feste_ansagen": [
   {
    "t_s": 0,
-   "id": "F01",
-   "text": "Die Stunde beginnt. Bitte in den Schritt."
+   "id": "F34",
+   "text": "Die Stunde beginnt. Wir starten im Schritt auf der rechten Hand."
   },
   {
    "t_s": 10,
@@ -981,6 +982,10 @@
   "F33": {
    "text": "Zügel lang, lass sie schön raumgreifend gehen.",
    "datei": "s117"
+  },
+  "F34": {
+   "text": "Die Stunde beginnt. Wir starten im Schritt auf der rechten Hand.",
+   "datei": "s118"
   }
  }
 }
