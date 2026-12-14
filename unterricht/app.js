@@ -9,7 +9,7 @@ const status = t => $('status').textContent = t;
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
 let seg, pose;
-const VERSION = 'v2.0.6-test';
+const VERSION = 'v2.0.7-test';
 let backend = 'CPU';
 const ready = (async () => {
   const opt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
@@ -124,7 +124,7 @@ function say(text) {
 // ---------- Ablauf ----------
 const FREQ = { ruhig: { gapAny: 12, gapCat: 30, gapPraise: 24, maxPerMin: 3, gapCatSlow: 60 }, normal: { gapAny: 8, gapCat: 20, gapPraise: 16, maxPerMin: 5, gapCatSlow: 40 }, viel: { gapAny: 6, gapCat: 14, gapPraise: 10, maxPerMin: 8, gapCatSlow: 30 } };
 let coach = new Coach(FREQ.normal), running = false, t0 = 0, last = null, banner = null, log = [], stats, wake = null;
-function resetStats() { learn = { samples: [], marks: [] }; lastSampleT = -9; stats = { frames: 0, horse: 0, ang: [], gait: {}, msgs: [], start: Date.now(), fault: {}, seen: {}, work: 0, maxWork: 0, lastT: null, walks: 0, prevG: null }; }
+function resetStats() { mwOn = $('mw').checked; mw = []; learn = { samples: [], marks: [] }; lastSampleT = -9; stats = { frames: 0, horse: 0, ang: [], gait: {}, msgs: [], start: Date.now(), fault: {}, seen: {}, work: 0, maxWork: 0, lastT: null, walks: 0, prevG: null }; }
 
 async function startSession(src) {
   await checkUnsaved();
@@ -149,7 +149,7 @@ async function loop() {
     if (vid.readyState < 2) { await new Promise(r => requestAnimationFrame(r)); continue; }
     const t = vid.srcObject ? (performance.now() - t0) / 1000 : vid.currentTime;
     const r = await coach.step(t, vid.videoWidth, vid.videoHeight, getPatch, run);
-    last = r; if (K) K.lastFrameW = performance.now(); record(r); sample(r); draw(r); panel(r);
+    last = r; if (K) K.lastFrameW = performance.now(); record(r); sample(r); messwerte(r); draw(r); panel(r);
     if (r.msg && TEXT_NEU[r.msg[0]]) r.msg = [TEXT_NEU[r.msg[0]], r.msg[1]];
     if (r.msg && K) lessonCorrection(r.msg);
     else if (r.msg) { banner = { msg: r.msg, w: performance.now() }; say(r.msg[0]); $('cnt').textContent = 'Ansagen: ' + (log.length + 1); log.push({ t: Math.round(t), text: r.msg[0], kind: r.msg[1], code: sIdx[r.msg[0]] || 'TTS' }); }
@@ -163,6 +163,16 @@ async function loop() {
   }
 }
 // ---------- Lernmodus: Messwerte je Sekunde + Markierungen ----------
+// Messwerte der Gangerkennung je Sekunde (nur mit Häkchen auf der Startseite, für den Bericht)
+const MW_FELDER = ['s', 'asp_f', 'asp_sd', 'hip_f', 'head_f', 'gang_roh', 'gang_geglaettet'];
+let mwOn = false, mw = [];
+function messwerte(r) {
+  if (!mwOn || (K && K.paused)) return;
+  const s = Math.floor(K ? planT() : r.t); if (s < 0 || (mw.length && s <= mw[mw.length - 1][0])) return;
+  const w = coach.gw || {}, z = v => v === undefined ? null : +v.toFixed(3);
+  mw.push([s, z(w.asp_f), z(w.asp_sd), z(w.hip_f), z(w.head_f), r.gaitRaw || null, r.gait || null]);
+}
+const mwData = () => mwOn ? { messwerte_felder: MW_FELDER, messwerte_je_s: mw } : {};
 let learnOn = false, learn = { samples: [], marks: [] }, lastSampleT = -9;
 const snap = r => { const m = r.m || {}, o = { t: +r.t.toFixed(1), gait: r.gait || null }; for (const k of ['ang', 'hy', 'ny', 'gaze', 'lean', 'hand', 'heel', 'elbow', 'wsd', 'wjit', 'angsd', 'flick']) o[k] = m[k] === null || m[k] === undefined ? null : +(+m[k]).toFixed(3); return o; };
 function sample(r) { if (!learnOn || !r.m || r.t - lastSampleT < 1) return; lastSampleT = r.t; learn.samples.push(snap(r)); }
@@ -208,7 +218,7 @@ function showBanner() {
 }
 const FMT = { ang: [v => (v > 0 ? '+' : '') + v.toFixed(0) + '°', v => v < -16], gaze: [v => v.toFixed(0) + '°', v => v > 27], lean: [v => (v > 0 ? '+' : '') + v.toFixed(0) + '°', v => v > 6 || v < -8], hand: [v => v.toFixed(2), v => v > 0.16], elbow: [v => v.toFixed(0) + '°', v => v > 146], heel: [v => v.toFixed(2), v => v > 0.36] };
 function panel(r) {
-  $('gait').textContent = 'Gangart: ' + (r.gait || '–');
+  $('gait').textContent = 'Gangart: ' + (r.gait || 'unsicher');
   for (const k in FMT) { const el = $('m-' + k), v = r.m?.[k]; if (v === null || v === undefined) { el.textContent = '–'; el.className = 'v'; } else { el.textContent = FMT[k][0](v); el.className = 'v ' + (FMT[k][1](v) ? 'bad' : 'ok'); } }
 }
 
@@ -250,7 +260,7 @@ function stopSession() {
   $('rep').insertAdjacentHTML('beforeend', '<h3>War es hilfreich für die Reiterin?</h3><div id="rate" style="display:flex;gap:8px;flex-wrap:wrap">' + [1, 2, 3, 4, 5].map(n => `<button data-n="${n}">${n}</button>`).join('') + '</div><div id="rate-info" style="color:#9a958b;margin-top:6px">1 = gar nicht, 5 = sehr</div>');
   lastSum = sum; lastHist = hist;
   $('rate').onclick = e => { const n = +e.target.dataset?.n; if (!n) return; sum.rating = n; try { localStorage.setItem(HK, JSON.stringify(hist)); } catch { } $('rate-info').textContent = 'Gespeichert: ' + n + ' von 5'; };
-  const cur = { version: VERSION, summary: sum, bericht: $('rep').innerText, ansagen: log, lernmodus: learn, sent: false }; lastData = cur;
+  const cur = { version: VERSION, summary: sum, bericht: $('rep').innerText, ansagen: log, lernmodus: learn, ...mwData(), sent: false }; lastData = cur;
   if (isL) { cur.lektion = lessonData(); cur.fertig = true; }
   // Speicher voll: ohne Lernmodus-Daten versuchen, sonst alten Eintrag entfernen (nie einen alten Bericht weiterreichen)
   store(LK, cur);
@@ -268,7 +278,7 @@ async function sendData(data, auto) {
   if (!auto) markSent(data);
 }
 function markSent(data) { data.sent = true; const key = data.lektion ? 'rc_lek_last' : 'rc_u_last'; try { const d = JSON.parse(localStorage.getItem(key) || 'null'); if (d && d.summary?.d === data.summary?.d) { d.sent = true; localStorage.setItem(key, JSON.stringify(d)); } } catch { } }
-function store(key, d) { try { localStorage.setItem(key, JSON.stringify(d)); } catch { try { localStorage.setItem(key, JSON.stringify({ ...d, lernmodus: null, gekuerzt: true })); } catch { try { localStorage.removeItem(key); } catch { } } } }
+function store(key, d) { try { localStorage.setItem(key, JSON.stringify(d)); } catch { try { localStorage.setItem(key, JSON.stringify({ ...d, lernmodus: null, messwerte_je_s: null, gekuerzt: true })); } catch { try { localStorage.removeItem(key); } catch { } } } }
 // nur herunterladen (kein Teilen-Menü), danach als gespeichert markieren
 function download(data) {
   const name = 'reitcoach_' + (data.lektion ? data.lektion.kennung + '_' : '') + (data.summary?.d || data.lektion?.start_utc?.slice(0, 16) || 'bericht').replace(/[: T]/g, '-') + '.json';
@@ -355,7 +365,7 @@ function showLesson(t) {
   $('l-gang').textContent = i.gang + (i.hand ? ' · Hand ' + i.hand : '');
   $('l-rest').textContent = 'Rest ' + mmss(i.rest) + ' (Stunde ' + mmss(i.total) + ')';
   $('l-next').textContent = i.next ? 'Nächste in ' + mmss(i.next.in) + ': ' + i.next.text : 'Nächste: –';
-  $('l-erk').textContent = 'Erkannter Gang: ' + (K.cam ? (last?.gait || '–') : 'ohne Kamera');
+  $('l-erk').textContent = 'Erkannter Gang: ' + (K.cam ? (last?.gait || 'unsicher') : 'ohne Kamera');
   if (!K.paused) showBanner();
 }
 // Korrektur aus der Kamera: nur, wenn der Plan sie gerade zulässt
@@ -392,7 +402,7 @@ function lessonData() {
     gang_je_s_felder: ['s', 'plan', 'erkannt'], gang_je_s: K.gang,
     gang_passt_prozent: ok.length ? Math.round(100 * hit / ok.length) : null, gang_erkannt_s: ok.length };
 }
-function saveDraft() { if (!K || !K.startPerf) return; store('rc_lek_last', { version: VERSION, summary: null, ansagen: log, lektion: lessonData(), fertig: false, sent: false, gespeichert_utc: new Date().toISOString() }); }
+function saveDraft() { if (!K || !K.startPerf) return; store('rc_lek_last', { version: VERSION, summary: null, ansagen: log, lektion: lessonData(), ...mwData(), fertig: false, sent: false, gespeichert_utc: new Date().toISOString() }); }
 function lessonRows() {
   const L = lessonData(), n = k => L.ansagen.filter(a => a.art === k).length;
   return [['Modus', L.plan], ['Start (UTC)', (L.start_utc || '').slice(0, 19).replace('T', ' ')],

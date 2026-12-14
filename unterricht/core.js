@@ -2,6 +2,18 @@
 export const S = 320;               // Modell-Eingangsgröße
 const HORSE = 17;
 
+// ---------- Schwellen der Gangerkennung (später Teil des Pferdeprofils) ----------
+export const GANG = {
+  GALOPP_F_MIN: 1.45, GALOPP_F_MAX: 1.7, // Hz: asp_f UND hip_f müssen darin liegen
+  GALOPP_ASP_SD: 0.10,                   // Mindest-Schwankung des Box-Seitenverhältnisses (gilt für ca. 4 Bilder/s)
+  STABIL_S: 8,                           // so lange muss ein neuer Gang stabil sein
+  STABIL_SPRUNG_S: 12,                   // Galopp aus Halt, Schritt oder unsicher und alle anderen Sprünge über einen Gang hinweg
+  LUECKEN_MAX: 3,                        // so viele unklare Messungen nacheinander brechen die Stabilität nicht ab
+  HALTEN_S: 20,                          // ohne passende Messung bleibt der bisherige Gang so lange, danach "unsicher" (null)
+  MIN_PASSEND: 2,                        // so viele der 3 Rohwerte (asp_f, hip_f, head_f) müssen zum Gang passen
+  BEREICH: { Schritt: [[0.9, 1.1], [1.35, 2.2]], Trab: [[1.1, 1.45], [2.2, 3.0]], Galopp: [[1.45, 1.7]] }, // Hz
+};
+
 // ---------- Hilfen ----------
 const sigmoid = x => 1 / (1 + Math.exp(-x));
 const median = a => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
@@ -132,8 +144,30 @@ export function classifyGait(w) {
   if (af >= 2.2 && af <= 3.0 && (near(hf, af / 2, 0.25) || near(pf, af / 2, 0.25) || near(pf, af, 0.3))) return 'Trab';
   if (pf >= 1.1 && pf <= 1.45 && hf >= 1.1 && hf <= 1.45) return 'Trab';           // Leichttraben: Reiter 1x pro Tritt
   const f = [af, pf, hf].filter(x => x >= 1.35 && x <= 2.2);
-  if (f.length >= 2) { const fm = f.reduce((s, x) => s + x, 0) / f.length; return (asd > 0.085 || (asd > 0.076 && fm <= 1.62)) ? 'Galopp' : 'Schritt'; }
+  const inG = x => x >= GANG.GALOPP_F_MIN && x <= GANG.GALOPP_F_MAX;
+  if (f.length >= 2) return inG(af) && inG(pf) && asd > GANG.GALOPP_ASP_SD ? 'Galopp' : 'Schritt';
   return null;
+}
+// passen genug Rohwerte zum Gang? (Halt hat keinen Rhythmus, dort entscheidet nur die Bewegungsgröße)
+export function gangPasst(g, w) {
+  if (g === 'Halt') return true;
+  return [w.asp_f, w.hip_f, w.head_f].filter(x => x !== undefined && GANG.BEREICH[g].some(([a, b]) => x >= a && x <= b)).length >= GANG.MIN_PASSEND;
+}
+// Glättung: aus den Rohgängen den bestätigten Gang machen (null = unsicher)
+export class GangGlaettung {
+  constructor() { this.gang = null; this.kand = null; this.seit = 0; this.luecken = 0; this.letzt = -99; }
+  step(t, roh, w) {
+    const g = roh && w && gangPasst(roh, w) ? roh : null;
+    if (g && g === this.gang) { this.kand = null; this.letzt = t; }
+    else if (g) {
+      if (g !== this.kand) { this.kand = g; this.seit = t; }
+      this.luecken = 0;
+      const sprung = this.gang ? Math.abs(RANK[g] - RANK[this.gang]) > 1 : g === 'Galopp';
+      if (t - this.seit >= (sprung ? GANG.STABIL_SPRUNG_S : GANG.STABIL_S)) { this.gang = g; this.kand = null; this.letzt = t; }
+    } else if (++this.luecken > GANG.LUECKEN_MAX) this.kand = null;
+    if (this.gang && t - this.letzt > GANG.HALTEN_S) this.gang = null;
+    return this.gang;
+  }
 }
 
 // ---------- Ansagen ----------
@@ -165,7 +199,7 @@ const pick = a => a[Math.floor(Math.random() * a.length)];
 
 export class Coach {
   constructor(opt = {}) { this.opt = Object.assign({ gapAny: 8, gapCat: 20, gapPraise: 16, maxPerMin: 5, gapCatSlow: 40 }, opt); this.reset(); }
-  reset() { this.hist = []; this.sig = []; this.last = {}; this.lastAny = -99; this.lastPraise = -99; this.gaitHist = []; this.prevGait = null; this.baseF = []; this.track = null; this.miss = 0; this.gait = null; this.gw = null; this.lastGaitCalc = -99; this.baseG = {}; this.walkSince = undefined; this.walkSaid = false; this.lastWalk = undefined; this._lastG = null; this._kopfBad = false; this._fc = {}; this.said = []; }
+  reset() { this.hist = []; this.sig = []; this.last = {}; this.lastAny = -99; this.lastPraise = -99; this.glatt = new GangGlaettung(); this.gaitRaw = null; this.prevGait = null; this.baseF = []; this.track = null; this.miss = 0; this.gait = null; this.gw = null; this.lastGaitCalc = -99; this.baseG = {}; this.walkSince = undefined; this.walkSaid = false; this.lastWalk = undefined; this._lastG = null; this._kopfBad = false; this._fc = {}; this.said = []; }
 
   // getPatch(box) -> {data:Float32Array(3*S*S), sc, ox, oy} ; box in Bildkoordinaten oder null = ganzes Bild
   // run(name, data) -> Promise<{out0,out1}>
@@ -228,15 +262,16 @@ export class Coach {
     r.m = m;
     // Gangart (jede Sekunde neu)
     if (t - this.lastGaitCalc >= 1) {
-      this.lastGaitCalc = t; const s = this.sig;
+      this.lastGaitCalc = t; this.gw = null; this.gaitRaw = null; const s = this.sig;
       if (s.length >= 10 && s[s.length - 1].t - s[0].t > 3.2 && s.length / (s[s.length - 1].t - s[0].t) >= 2.5) {
         const tt = s.map(x => x.t), w = {};
         const a = spectrum(tt, s.map(x => x.asp)), b = spectrum(tt, s.map(x => x.hip));
         const hs = s.filter(x => x.head !== null), c = hs.length > 12 ? spectrum(hs.map(x => x.t), hs.map(x => x.head)) : null;
-        if (a && b) { w.asp_f = a.f; w.asp_sd = a.sd; w.hip_f = b.f; w.hip_sd = b.sd; if (c) w.head_f = c.f; this.gw = w; const g = classifyGait(w); this.gaitHist.push(g); this.gaitHist = this.gaitHist.slice(-3); const v = this.gaitHist.filter(Boolean); this.gait = v.length ? v.sort((x, y) => v.filter(z => z === y).length - v.filter(z => z === x).length)[0] : null; }
-      } else { this.gait = null; this.gw = null; }
+        if (a && b) { w.asp_f = a.f; w.asp_sd = a.sd; w.hip_f = b.f; w.hip_sd = b.sd; if (c) w.head_f = c.f; this.gw = w; this.gaitRaw = classifyGait(w); }
+      }
+      this.gait = this.glatt.step(t, this.gaitRaw, this.gw);
     }
-    r.gait = this.gait;
+    r.gait = this.gait; r.gaitRaw = this.gaitRaw;
     // Ansage wählen
     let msg = null;
     if (this.t0 === undefined) this.t0 = t;
@@ -244,12 +279,11 @@ export class Coach {
     // Obergrenze je Minute: gilt für alle Ansagen außer Gangartwechsel
     this.said = (this.said || []).filter(x => x > t - 60);
     const capped = this.said.length >= (o.maxPerMin ?? 5);
-    if (t - (this._stT ?? -99) >= 1) { this._stT = t; this._stable = (this._stable || []).concat([this.gait]).slice(-4); }
-    const stable = this._stable.length === 4 && this._stable[0] && this._stable.every(g => g === this._stable[0]) ? this._stable[0] : null;
+    const stable = this.gait; // schon geglättet: nur bestätigte Wechsel werden angesagt
     // Unterrichtsmodus (o.lesson): nur Korrekturen aus o.cats, nur wenn o.gate() es erlaubt; Gang wird weiter erkannt, aber nicht angesagt
     const L = !!o.lesson;
-    if (stable && stable !== this.prevGait && t - this.lastAny > 3 && t - (this.last.gait ?? -99) > 10) { this.last.gait = t; const first = this.prevGait === null; this.prevGait = stable; if (!first && !L) { const prev = this._lastG; msg = [prev && RANK[stable] < RANK[prev] && stable !== 'Halt' ? pick(DOWN_SAY) : pick(GAIT_SAY[stable]), 'info']; } this._lastG = stable; if (stable === 'Schritt' || stable === 'Halt') { this.walkSince = t; this.walkSaid = false; this.lastWalk = t; } }
-    if (!msg && !L && this.gw && TEMPO[this.gait] && t - this.lastGaitCalc < 0.01) {
+    if (stable && stable === this.gaitRaw && stable !== this.prevGait && t - this.lastAny > 3 && t - (this.last.gait ?? -99) > 10) { this.last.gait = t; const first = this.prevGait === null; this.prevGait = stable; if (!first && !L) { const prev = this._lastG; msg = [prev && RANK[stable] < RANK[prev] && stable !== 'Halt' ? pick(DOWN_SAY) : pick(GAIT_SAY[stable]), 'info']; } this._lastG = stable; if (stable === 'Schritt' || stable === 'Halt') { this.walkSince = t; this.walkSaid = false; this.lastWalk = t; } }
+    if (!msg && !L && this.gw && TEMPO[this.gait] && this.gaitRaw === this.gait && t - this.lastGaitCalc < 0.01) {
       const g = this.gait, f = this.gw.asp_f; this.baseG = this.baseG || {}; const B = (this.baseG[g] = (this.baseG[g] || []).concat([f]).slice(-40)); const bf = median(B);
       if (B.length > 15 && !capped && t - (this.last.tempo ?? -99) > o.gapCat && t - this.lastAny > o.gapAny) {
         if (f > bf * 1.08) { msg = [pick(TEMPO[g].fast), 'c']; this.last.tempo = t; }
