@@ -59,7 +59,36 @@ input[type=file]{display:none}
 #unsaved[hidden]{display:none}
 #unsaved .box{background:#222;border:1px solid #555;border-radius:12px;padding:16px;max-width:460px}
 #unsaved .btns2{display:flex;gap:10px;margin-top:12px}#unsaved button{flex:1}
-#start .hint{font-size:14px;color:var(--sand);background:#2a2620;border-radius:8px;padding:8px 10px}
+/* v2.0.8: Startseite */
+#start{overflow:auto;place-items:start center;padding:calc(env(safe-area-inset-top) + 20px) calc(env(safe-area-inset-right) + 20px) calc(env(safe-area-inset-bottom) + 20px) calc(env(safe-area-inset-left) + 20px)}
+#start .card{width:100%}
+#start .safe{font-size:15px}
+#start .feld{display:block;font-weight:700;margin-bottom:4px}
+#lek-wahl{width:100%;min-height:54px;font-size:20px;font-weight:700}
+#start .btns{margin-top:10px}
+#vorb{margin-top:14px;border:1px solid #444;border-radius:10px;padding:0 12px}
+#vorb summary{min-height:44px;line-height:44px;font-weight:700;cursor:pointer}
+#vorb ul{margin:0 0 12px;padding-left:20px;color:#cfc8ba;font-size:15px}
+#vorb li{margin-bottom:4px}
+#start .klein{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+#start .klein>*{min-height:44px;font-size:15px;padding:4px 8px;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.2}
+#start .klein input{display:none}
+.schalter{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;border-top:1px solid #333}
+.schalter small{color:var(--mute)}
+.schalter input[type=checkbox]{appearance:none;-webkit-appearance:none;flex:none;width:60px;height:34px;margin:0;border-radius:17px;background:#555;position:relative;cursor:pointer}
+.schalter input[type=checkbox]::after{content:"";position:absolute;top:3px;left:3px;width:28px;height:28px;border-radius:50%;background:#fff}
+.schalter input[type=checkbox]:checked{background:var(--green)}
+.schalter input[type=checkbox]:checked::after{left:29px}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+#kz{width:104px;min-height:40px;font:inherit;font-size:17px;border-radius:8px;border:1px solid #555;background:#222;color:var(--ink);padding:0 10px}
+.dlg{position:fixed;inset:0;background:#000c;display:grid;place-items:center;padding:16px;z-index:6}
+.dlg[hidden],#hinweis[hidden],#rec-an[hidden],.rb-b[hidden],.rb-l[hidden]{display:none}
+.dlg .box{background:#222;border:1px solid #555;border-radius:12px;padding:16px;max-width:480px;width:100%;max-height:100%;overflow:auto}
+.rb-b,.rb-e{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+#rec-box:not(:empty){border:1px solid #444;border-radius:10px;padding:4px 12px;margin:8px 0}
+#hinweis{position:absolute;left:50%;top:45%;transform:translate(-50%,-50%);max-width:70%;padding:10px 16px;border-radius:10px;background:#b8322ae6;font-size:18px;font-weight:700;text-align:center;z-index:2}
+#hinweis,#rec-an{pointer-events:none}
+#rec-an{position:absolute;left:calc(env(safe-area-inset-left) + 8px);top:60%;padding:2px 8px;border-radius:8px;background:#000a;color:#ff9a8f;font-size:13px;font-weight:700;z-index:2}
 /* v2.0.1: Querformat (Handy in der Zirkelmitte): Bild frei, Info oben links als eine Zeile, Ansage unten mittig, Tasten schmal rechts */
 html,body{height:100dvh}
 #stage{height:100dvh}
@@ -68,7 +97,9 @@ html,body{height:100dvh}
   #start h1{font-size:24px;margin-bottom:6px}
   #start .card{max-width:900px;width:100%;display:grid;grid-template-columns:1fr 1fr;gap:0 20px;align-items:start}
   #start p{font-size:14px;margin:0 0 8px}
-  #start .hint{font-size:13px;padding:6px 8px}
+  #vorb{margin-top:0}#vorb ul{font-size:13px}#start .safe{font-size:13px}
+  #start .klein>*{font-size:14px!important}
+  .schalter{min-height:44px}
   #start h2{font-size:15px;margin:2px 0 0}
   #start .btns{gap:6px;margin-top:6px;margin-bottom:8px}
   #start button,#start label.btn{min-height:44px;font-size:16px}
@@ -118,6 +149,8 @@ html,body{height:100dvh}
   </div>
   <div id="cd" hidden>5</div>
   <div id="banner"></div>
+  <div id="hinweis" role="status" hidden></div>
+  <div id="rec-an" hidden>● Aufnahme</div>
   <div id="lbar" hidden>
     <button id="pause" class="main">Pause</button>
     <button id="weiter">Weiter</button>
@@ -140,26 +173,39 @@ html,body{height:100dvh}
   <div class="card">
     <div class="col">
     <h1>KI-Reitcoach</h1>
-    <p>Handy quer halten, Pferd und Reiter ganz im Bild. Kopfhörer der Reiterin mit diesem Handy per Bluetooth verbinden.</p>
-    <p>Die Ansagen sind ein Versuch – Sicherheit geht vor, ein Mensch bleibt in der Halle.</p>
-    <p class="hint">Safari: Seitenmenü, Symbolleiste ausblenden. Handy vorher mit der Kamera-App ausrichten.</p>
-    <p class="hint">Stromsparmodus aus. Sensor Logger: Kamera, Mikrofon, GPS aus.</p>
-    </div>
-    <div class="col">
-    <h2>Lektion 1 (Unterricht nach Plan)</h2>
+    <p class="safe">Versuch: Sicherheit geht vor, ein Mensch bleibt in der Halle.</p>
+    <label class="feld" for="lek-wahl">Lektion</label>
+    <select id="lek-wahl"></select>
     <div class="btns">
       <button id="go-lek" class="main">Lektion 1 starten (26 min)</button>
-      <button id="go-kurz">Kurztest 5 min (zu Fuß)</button>
+      <button id="go-cam">Freies Reiten starten</button>
     </div>
-    <h2>Freies Reiten</h2>
-    <div class="btns">
-      <button id="go-cam">Live mit Kamera starten</button>
-      <label class="btn" for="file" style="display:flex;align-items:center;justify-content:center">Mit Video-Datei testen</label>
-      <input type="file" id="file" accept="video/*">
-    </div>
-    <label style="display:flex;align-items:center;gap:8px;margin-top:10px"><input type="checkbox" id="mw" style="width:20px;height:20px"> Messwerte mitschreiben</label>
     <div id="status">Lade Erkennung …</div>
     </div>
+    <div class="col">
+    <details id="vorb">
+      <summary>Vorbereitung</summary>
+      <ul>
+        <li>Handy quer aufstellen, vorher mit der Kamera-App ausrichten. Pferd und Reiter ganz im Bild.</li>
+        <li>Kopfhörer der Reiterin per Bluetooth mit diesem Handy verbinden.</li>
+        <li>Safari: Seitenmenü, Symbolleiste ausblenden.</li>
+        <li>Stromsparmodus aus.</li>
+        <li>Sensor Logger: erst Reitcoach starten, Bild prüfen, dann Logger. Im Logger Kamera, Mikrofon, GPS aus.</li>
+      </ul>
+    </details>
+    <h2>Test &amp; Daten</h2>
+    <div class="klein">
+      <button id="go-kurz">Kurztest zu Fuß (5 min)</button>
+      <label class="btn" for="file">Mit Video-Datei testen</label>
+      <input type="file" id="file" accept="video/*">
+    </div>
+    <label class="schalter"><span>Messwerte mitschreiben</span><input type="checkbox" id="mw" role="switch"></label>
+    <label class="schalter"><span>Aufnahme an <small>(Video, Mikro, Ansagen)</small></span><input type="checkbox" id="rec" role="switch"></label>
+    <label class="schalter"><span>Reiter-Kürzel <small>(kein Name)</small></span><input type="text" id="kz" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+    </div>
+  </div>
+  <div id="fund" class="dlg" hidden>
+    <div class="box"><p id="fund-t"></p><div id="fund-b"></div><button id="fund-x">Später</button></div>
   </div>
   <div id="unsaved" hidden>
     <div class="box">
@@ -172,6 +218,7 @@ html,body{height:100dvh}
 <div id="report">
   <h2>Bericht dieser Einheit</h2>
   <div id="dl-info" style="color:var(--sand);margin-bottom:8px"></div>
+  <div id="rec-box"></div>
   <div id="rep"></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
     <button id="dl" class="main">Bericht herunterladen</button>
@@ -181,6 +228,6 @@ html,body{height:100dvh}
   </div>
 </div>
 
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=2.0.8"></script>
 </body>
 </html>
