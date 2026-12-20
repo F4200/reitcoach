@@ -1,8 +1,11 @@
 // Aufnahme in der App: Kamerabild mit Einblendungen + Handy-Mikro + Ansagen, in Teilstücken, gesichert im Browser (IndexedDB).
 // Es wird nichts gesendet. Teilen geht nur über den Knopf (Web Share).
 export const TEIL_S = 300;                 // Länge eines Teilstücks
-const KURZ = 480, FPS = 25;                // kurze Bildseite in Pixeln, Bilder pro Sekunde
-const BIT_VIDEO = 1_000_000, BIT_TON = 64_000;
+// Stufen der Aufnahme: kurze Bildseite, Bilder pro Sekunde (fest), Video-Bitrate. Stufe 1, wenn die Erkennung unter 3 B/s fällt.
+export const STUFEN = [{ kurz: 480, fps: 15, bit: 1_000_000 }, { kurz: 360, fps: 10, bit: 600_000 }];
+const BIT_TON = 64_000;
+// Wächter: in 10 s weniger als 5 Bilder in der Aufnahme (oder nur noch Ton-Daten) -> "Aufnahme hängt", neues Teilstück
+export const WACHE = { FENSTER_S: 10, MIN_BILDER: 5, MIN_KBIT_ANTEIL: 0.2, MAX_NEU: 30 };
 export const MIKRO = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
 
 // ---------- Speicher ----------
@@ -43,6 +46,7 @@ export class Aufnahme {
     Object.assign(this, { vid, actx, mikro, kennung, einblendung, melde });
     this.art = mitBild ? 'video+ton' : 'nur ton'; this.grund = mitBild ? null : 'keine Kamera';
     this.teile = []; this.sichern = []; this.fehler = []; this.nr = 0; this.lauf = null; this.aktiv = false; this.bilder = 0;
+    this.stufe = 0; this.gesehen = 0; this.bytes = 0; this.ev = 0; this.jeS = []; this.neustarts = []; this.pausiert = null; this.sliceOk = false;
     this.id = Date.now();
     this.kopf = { ...kopf, id: this.id, start_utc: new Date(this.id).toISOString(), kennung, status: 'läuft', geteilt: false, bericht: null };
   }
@@ -58,12 +62,13 @@ export class Aufnahme {
     this.mikroName = spur ? spur.label || 'unbekannt' : null; this.mikroWerte = spur?.getSettings?.() || null;
     if (this.art !== 'nur ton') {
       try {
-        const W = this.vid.videoWidth, H = this.vid.videoHeight, k = KURZ / Math.min(W, H), g = x => Math.round(x * k / 2) * 2;
-        this.cv = Object.assign(document.createElement('canvas'), { width: g(W), height: g(H) }); this.cx = this.cv.getContext('2d', { alpha: false });
-        this.male(); this.bild = this.cv.captureStream(FPS); this.uhr = setInterval(() => this.male(), 1000 / FPS);
+        // Zeichenfläche hängt (fast unsichtbar) in der Seite; Bilder werden einzeln übergeben (captureStream(0) + requestFrame)
+        this.cv = Object.assign(document.createElement('canvas'), { style: 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1' });
+        document.body.append(this.cv); this.cx = this.cv.getContext('2d', { alpha: false });
+        this.groesse(); this.male(); this.neuerStrom(); this.uhr = setInterval(() => this.male(), 1000 / this.fps);
       } catch (e) { this.nurTon('Bild: ' + e.message); }
     }
-    this.aktiv = true;
+    this.aktiv = true; this.sek0 = performance.now(); this.takt = setInterval(() => this.sekunde(), 1000);
     try { await kopfSpeichern(this.kopf); navigator.storage?.persist?.().catch(() => { }); } catch (e) { this.merke('Sichern nicht möglich: ' + e.message); }
     try { const e = await navigator.storage?.estimate?.(); if (e?.quota && e.quota - e.usage < 5e8) this.merke('Wenig Speicher frei: ' + Math.round((e.quota - e.usage) / 1e6) + ' MB'); } catch { }
     if (this.aktiv) this.neuesTeil();
@@ -71,18 +76,68 @@ export class Aufnahme {
   merke(text) { this.fehler.push({ utc_ms: Date.now(), text }); this.melde('Aufnahme: ' + text); }
   nurTon(grund) { // Rückfall, wenn Video nicht geht
     if (this.art === 'nur ton') return;
-    this.art = 'nur ton'; this.grund = grund; clearInterval(this.uhr); this.bild?.getTracks().forEach(t => t.stop()); this.bild = null; this.merke('nur Ton (' + grund + ')');
+    this.art = 'nur ton'; this.grund = grund; clearInterval(this.uhr); this.bild?.getTracks().forEach(t => t.stop()); this.bild = null; this.probeAus(); this.merke('nur Ton (' + grund + ')');
+  }
+  get fps() { return STUFEN[this.stufe].fps; }
+  groesse() { const W = this.vid.videoWidth, H = this.vid.videoHeight, k = STUFEN[this.stufe].kurz / Math.min(W, H), g = x => Math.round(x * k / 2) * 2; this.cv.width = g(W); this.cv.height = g(H); }
+  // Neuer Bildstrom aus der Zeichenfläche + Zähler, wie viele Bilder wirklich aus dem Strom kommen (Probe-Video mit requestVideoFrameCallback)
+  neuerStrom() {
+    this.bild?.getTracks().forEach(t => t.stop());
+    let s = null; try { s = this.cv.captureStream(0); if (!s.getVideoTracks()[0]?.requestFrame) { s.getTracks().forEach(t => t.stop()); s = null; } } catch { s = null; }
+    this.einzeln = !!s; this.bild = s || this.cv.captureStream(this.fps);
+    this.probeAus(); const v = this.probe = Object.assign(document.createElement('video'), { muted: true, playsInline: true, autoplay: true, style: 'position:fixed;left:2px;top:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1' });
+    v.setAttribute('playsinline', ''); v.srcObject = this.bild; document.body.append(v); v.play().catch(() => { });
+    this.zaehlt = !!v.requestVideoFrameCallback;
+    if (this.zaehlt) { const f = () => { if (this.probe !== v) return; this.gesehen++; v.requestVideoFrameCallback(f); }; v.requestVideoFrameCallback(f); }
+  }
+  probeAus() { if (this.probe) { this.probe.srcObject = null; this.probe.remove(); this.probe = null; } }
+  // Je Sekunde: Bilder im Strom, gemalte Bilder, kbit/s; danach Wächter
+  sekunde() {
+    if (!this.aktiv) return;
+    const s = Math.round((performance.now() - this.sek0) / 1000), z = { s, bilder: this.zaehlt ? this.gesehen : null, gemalt: this.bilder, kbit: this.sliceOk ? Math.round(this.bytes * 8 / 1000) : null };
+    const v = this.vorher || { bilder: 0, gemalt: 0 }; this.vorher = { bilder: z.bilder ?? 0, gemalt: z.gemalt }; this.bytes = 0;
+    const zeile = { s, aufnahme_bps: this.zaehlt ? z.bilder - v.bilder : null, gemalt_bps: z.gemalt - v.gemalt, kbit_s: z.kbit, daten: this.ev, teil: this.lauf?.nr ?? null }; this.ev = 0;
+    this.letzte = zeile; const t = this.lauf;
+    if (t && this.art !== 'nur ton') {
+      t.sek.push(zeile); t.bilderZ += zeile.aufnahme_bps ?? zeile.gemalt_bps;
+      if ((zeile.aufnahme_bps ?? 1) > 0 && (!this.datenRegel(t.sek) || zeile.kbit_s * 1000 > BIT_TON * 1.5)) t.bildBis = (performance.now() - t.p0) / 1000;
+    }
+    this.wache();
+  }
+  wache() {
+    const t = this.lauf; if (!t || this.art === 'nur ton' || this.pausiert) return;
+    const sek = t.sek || [], n = WACHE.FENSTER_S; if (sek.length < n + 2) return; // Teilstück erst ein paar Sekunden alt
+    const f = sek.slice(-n), bilder = this.zaehlt ? f.reduce((a, x) => a + x.aufnahme_bps, 0) : null, kb = this.datenRegel(f) ? f.reduce((a, x) => a + x.kbit_s, 0) / n : null;
+    const grund = bilder !== null && bilder < WACHE.MIN_BILDER ? bilder + ' Bilder in ' + n + ' s' : kb !== null && kb * 1000 < BIT_TON + WACHE.MIN_KBIT_ANTEIL * STUFEN[this.stufe].bit ? 'nur ' + Math.round(kb) + ' kbit/s' : null;
+    if (grund) this.neustart(grund);
+  }
+  // kbit/s zählt nur, wenn der Recorder wirklich (fast) jede Sekunde Daten liefert (nicht jeder Browser macht das)
+  datenRegel(sek) { const x = sek.slice(-10); return x.length >= 5 && x.filter(z => z.daten > 0).length >= 0.8 * x.length; }
+  // Aufnahme hängt: neuer Bildstrom und neues Teilstück, im Bericht vermerkt
+  neustart(grund) {
+    const e = { utc_ms: Date.now(), s: Math.round((performance.now() - this.sek0) / 1000), teil: this.lauf?.nr ?? null, grund }; this.neustarts.push(e);
+    this.fehler.push({ utc_ms: e.utc_ms, text: 'hängt (' + grund + '), neu gestartet' }); this.melde('Aufnahme hängt – startet neu');
+    if (this.neustarts.length > WACHE.MAX_NEU) { this.nurTon('Aufnahme hängt immer wieder'); }
+    else { this.neuerStrom(); }
+    if (this.lauf) this.weiter(); else this.neuesTeil();
+  }
+  // Erkennung zu langsam: kleinere Aufnahme (einmal)
+  senken(grund) {
+    if (this.stufe || this.art === 'nur ton' || !this.cv) return false;
+    this.stufe = 1; clearInterval(this.uhr); this.groesse(); this.male(); this.neuerStrom(); this.uhr = setInterval(() => this.male(), 1000 / this.fps);
+    this.merke('gesenkt auf ' + this.cv.width + 'x' + this.cv.height + ', ' + this.fps + ' B/s (' + grund + ')'); this.gesenkt = { utc_ms: Date.now(), grund };
+    if (this.lauf) this.weiter(); return true;
   }
   strom() { return new MediaStream([...(this.bild ? this.bild.getVideoTracks() : []), ...this.mix.stream.getAudioTracks()]); }
   neuesTeil() {
-    const ton = this.art === 'nur ton', mime = typ(ton ? TON_TYP : VIDEO_TYP), opt = { audioBitsPerSecond: BIT_TON, ...(mime ? { mimeType: mime } : {}), ...(ton ? {} : { videoBitsPerSecond: BIT_VIDEO }) };
-    let rec; const t = { nr: ++this.nr, art: this.art, bild0: this.bilder, daten: [] };
+    const ton = this.art === 'nur ton', mime = typ(ton ? TON_TYP : VIDEO_TYP), opt = { audioBitsPerSecond: BIT_TON, ...(mime ? { mimeType: mime } : {}), ...(ton ? {} : { videoBitsPerSecond: STUFEN[this.stufe].bit }) };
+    let rec; const t = { nr: ++this.nr, art: this.art, bild0: this.bilder, daten: [], sek: [], bilderZ: 0, bildBis: 0, stufe: this.stufe };
     try {
       rec = t.rec = new MediaRecorder(this.strom(), opt);
-      rec.ondataavailable = e => { if (e.data?.size) t.daten.push(e.data); };
+      rec.ondataavailable = e => { if (e.data?.size) { t.daten.push(e.data); if (rec.state === 'recording') { this.bytes += e.data.size; this.ev++; this.sliceOk = true; } } };
       t.fertig = new Promise(res => { rec.onstop = res; });
       rec.onerror = e => this.stoerung(t, e.error?.message || 'Recorder-Fehler');
-      rec.start(); t.p0 = performance.now(); t.start_ms = Date.now();
+      rec.start(1000); t.p0 = performance.now(); t.start_ms = Date.now(); // Daten je Sekunde: zeigt, ob noch Bild ankommt
     } catch (e) {
       this.nr--;
       if (!ton) { this.nurTon(e.message); return this.neuesTeil(); }
@@ -101,33 +156,37 @@ export class Aufnahme {
     const mime = t.rec.mimeType || t.daten[0]?.type || '', blob = new Blob(t.daten, { type: mime.split(';')[0] }); t.daten = [];
     if (!blob.size) { this.merke('Teil ' + t.nr + ' ist leer'); if (this.aktiv && t.art !== 'nur ton' && this.art !== 'nur ton') { this.nurTon('Teil ohne Daten'); const l = this.lauf; if (l) { this.neuesTeil(); this.sichern.push(this.abschliessen(l)); } } return; }
     const name = 'reitcoach_' + this.kennung + '_' + new Date(this.id).toISOString().slice(0, 16).replace(/[T:]/g, '-') + '_teil' + t.nr + '.' + endung(mime);
-    const teil = { id: this.id, nr: t.nr, name, art: t.art, start_utc_ms: t.start_ms, ende_utc_ms: ende_ms, dauer_s: +dauer.toFixed(1), groesse_bytes: blob.size, bitrate_kbit_s: Math.round(blob.size * 8 / dauer / 1000), typ: mime, bilder_pro_s: t.art === 'nur ton' ? null : +(bilder / dauer).toFixed(1), gesichert: true };
+    const teil = { id: this.id, nr: t.nr, name, art: t.art, start_utc_ms: t.start_ms, ende_utc_ms: ende_ms, dauer_s: +dauer.toFixed(1), groesse_bytes: blob.size, bitrate_kbit_s: Math.round(blob.size * 8 / dauer / 1000), typ: mime, bilder_pro_s: t.art === 'nur ton' ? null : +(bilder / dauer).toFixed(1), gesichert: true,
+      ...(t.art === 'nur ton' ? {} : { bilder: this.zaehlt ? t.bilderZ : bilder, bilder_quelle: this.zaehlt ? 'Bildstrom' : 'gemalt', bild_bis_s: Math.min(Math.round(dauer), Math.round(t.bildBis)), bild_bis_text: 'Bild bis ' + Math.min(Math.round(dauer), Math.round(t.bildBis)) + ' s von ' + Math.round(dauer), stufe: STUFEN[t.stufe].kurz + 'p ' + STUFEN[t.stufe].fps + ' B/s', bilder_je_s: t.sek.map(x => x.aufnahme_bps ?? x.gemalt_bps) }) };
     try { await tx('teile', 'readwrite', s => s.put({ ...teil, blob })); }
     catch (e) { teil.gesichert = false; teil.blob = blob; this.merke('Teil ' + t.nr + ' nicht gesichert: ' + (e?.message || e)); }
     this.teile.push(teil); this.teile.sort((a, b) => a.nr - b.nr);
   }
   // Seite im Hintergrund: laufendes Teilstück sichern, danach neu beginnen
-  anhalten() { if (!this.aktiv || !this.lauf) return; clearTimeout(this.wechsel); const t = this.lauf; this.lauf = null; this.sichern.push(this.abschliessen(t)); }
-  fortsetzen() { if (this.aktiv && !this.lauf) this.neuesTeil(); }
+  // grund 'bild': 5 min ohne Bild; dann setzt erst fortsetzen('bild') wieder ein (nicht die Rückkehr in den Vordergrund)
+  anhalten(grund) { if (grund) { this.pausiert = grund; this.merke('pausiert (' + grund + ')'); } if (!this.aktiv || !this.lauf) return; clearTimeout(this.wechsel); const t = this.lauf; this.lauf = null; this.sichern.push(this.abschliessen(t)); }
+  fortsetzen(grund) { if (grund) { if (this.pausiert !== grund) return; this.pausiert = null; this.merke('fortgesetzt'); } if (this.pausiert) return; if (this.aktiv && !this.lauf) this.neuesTeil(); }
   male() {
     const { cx, cv, vid } = this, W = cv.width, H = cv.height, vw = vid.videoWidth, vh = vid.videoHeight; if (!vw) return;
     const k = Math.min(W / vw, H / vh); cx.fillStyle = '#000'; cx.fillRect(0, 0, W, H); cx.drawImage(vid, (W - vw * k) / 2, (H - vh * k) / 2, vw * k, vh * k);
     const e = this.einblendung(), zeile = (text, y, farbe = '#fff') => { cx.font = '600 18px system-ui,sans-serif'; const b = Math.min(W, cx.measureText(text).width + 16); cx.fillStyle = 'rgba(0,0,0,.55)'; cx.fillRect(0, y, b, 26); cx.fillStyle = farbe; cx.fillText(text, 8, y + 19, W - 16); };
     zeile(e.zeit + ' · ' + e.gang, 0); if (e.hinweis) zeile(e.hinweis, 28, '#ff9a8f'); if (e.ansage) zeile(e.ansage, H - 26, '#e9dcc3');
-    this.bilder++;
+    this.bilder++; if (this.einzeln && !window.__aufnahmeHaengt) this.bild?.getVideoTracks()[0]?.requestFrame(); // __aufnahmeHaengt: nur für den Test am PC
   }
   async stop() {
     const lief = this.aktiv; this.aktiv = false; clearTimeout(this.wechsel);
     if (lief && this.lauf) { this.sichern.push(this.abschliessen(this.lauf)); this.lauf = null; }
     for (let i = 0; i < this.sichern.length; i++) await this.sichern[i];
-    clearInterval(this.uhr); this.bild?.getTracks().forEach(t => t.stop()); this.mikro?.getTracks().forEach(t => t.stop()); try { this.quelle?.disconnect(); } catch { }
+    clearInterval(this.uhr); clearInterval(this.takt); this.bild?.getTracks().forEach(t => t.stop()); this.probeAus(); this.cv?.remove(); this.mikro?.getTracks().forEach(t => t.stop()); try { this.quelle?.disconnect(); } catch { }
   }
   // Zwischenstand bzw. Endstand des Berichts neben dem Video sichern
   async bericht(data, fertig) { this.kopf.bericht = data; if (fertig) this.kopf.status = 'fertig'; try { await kopfSpeichern(this.kopf); } catch { } }
   info() {
     const t = this.teile, sum = t.reduce((s, x) => s + x.groesse_bytes, 0), d = t.reduce((s, x) => s + x.dauer_s, 0);
     return { art: this.art, ...(this.grund ? { rueckfall_grund: this.grund } : {}), start_utc_ms: this.id, mikro_geraet: this.mikroName, mikro_einstellungen: this.mikroWerte, bild: this.cv && this.art !== 'nur ton' ? this.cv.width + 'x' + this.cv.height : null,
-      bitrate_soll_kbit_s: ((this.art === 'nur ton' ? 0 : BIT_VIDEO) + BIT_TON) / 1000, bitrate_ist_kbit_s: d ? Math.round(sum * 8 / d / 1000) : null, gesamtgroesse_bytes: sum,
+      bilder_pro_s_soll: this.art === 'nur ton' ? null : this.fps, bilder_einzeln: !!this.einzeln, bilder_gezaehlt: !!this.zaehlt, daten_je_s: this.sliceOk,
+      neustarts: this.neustarts, ...(this.gesenkt ? { gesenkt: this.gesenkt } : {}),
+      bitrate_soll_kbit_s: ((this.art === 'nur ton' ? 0 : STUFEN[this.stufe].bit) + BIT_TON) / 1000, bitrate_ist_kbit_s: d ? Math.round(sum * 8 / d / 1000) : null, gesamtgroesse_bytes: sum,
       teilstuecke: t.map(({ id, blob, ...x }) => x), meldungen: this.fehler };
   }
   dateien() { return teileLaden(this.id).catch(() => []).then(g => [...g, ...this.teile.filter(t => !t.gesichert)].sort((a, b) => a.nr - b.nr)); }

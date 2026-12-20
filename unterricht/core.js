@@ -324,6 +324,8 @@ export const BILD = {
   WEG_S: 5,         // länger nicht erkannt -> "weg" (Lektion pausiert)
   WIEDER_S: 3,      // so lange wieder erkannt -> weiter
   ERINNERN_S: 60,   // Erinnerung höchstens so oft
+  ERINNERN_MAX: 3,  // höchstens so viele Bild-Ansagen je Pause (die erste mitgezählt), danach still
+  ANHALTEN_S: 300,  // so lange ohne Bild -> einmal "Lektion angehalten" (Bildschirm), Aufnahme pausiert
   WERT_S: 5,        // Lob nur mit Messwerten aus dieser Zeit
   ALT_S: 2,         // so lange gilt die letzte Auswertung, wenn kein neues Bild fertig wurde
   ANTEIL: 0.5,      // Anteil der Bilder einer Sekunde, in denen Pferd bzw. Reiter erkannt sein muss
@@ -337,7 +339,7 @@ export class Bildpruefung {
     this.sek = Math.floor(t); this.n = this.nP = this.nR = this.nB = 0; this.tPaar = null;
     this.pferd = this.reiter = this.paar = this.steht = false; this.teils = false;
     this.ok = 0; this.letztPaar = t; this.letztBild = -99; this.letztWert = -99; this.letztAnsage = null;
-    this.sekunden = 0; this.sekPaar = 0; this.startBei = null; this.luecken = []; this.offen = null;
+    this.sekunden = 0; this.sekPaar = 0; this.startBei = null; this.luecken = []; this.offen = null; this.erinnert = 0;
   }
   frame(t, r) {
     this.zu(t);
@@ -362,12 +364,12 @@ export class Bildpruefung {
     this.steht = !!steht; if (steht) { this.pferd = this.reiter = this.paar = this.teils = false; this.ok = 0; }
     this.zu(t);
     const e = { neu: null, ansage: [] }; if (this.nurAnzeige || this.ruhe) return e;
-    const sag = (...k) => { this.letztAnsage = t; e.ansage = k; };
+    const sag = (...k) => { this.letztAnsage = t; if (this.erinnert++ < BILD.ERINNERN_MAX) e.ansage = k; else this.still = (this.still || 0) + 1; };
     if (this.zustand === 'da') {
       const wiederDa = !steht && this.n && this.nB / this.n >= BILD.ANTEIL; // laufende Sekunde zählt schon mit, sonst pausiert eine 4-s-Lücke
       if (t - this.letztPaar > BILD.WEG_S && !wiederDa) { this.zustand = e.neu = 'weg'; this.offen = { von: this.letztPaar, ab: t, bis: null }; this.luecken.push(this.offen); if (steht) sag('B01'); else sag('B01', 'B02'); }
     } else if (this.ok >= (this.zustand === 'start' ? BILD.START_S : BILD.WIEDER_S)) {
-      if (this.zustand === 'start') this.startBei = t; if (this.offen) { this.offen.bis = t; this.offen = null; }
+      if (this.zustand === 'start') this.startBei = t; if (this.offen) { this.offen.bis = t; this.offen = null; } this.erinnert = 0;
       this.zustand = e.neu = 'da';
     } else if (!this.ok) {
       if (this.letztAnsage === null) { if (t - this.t0 >= BILD.WEG_S) sag('B01'); }
@@ -378,7 +380,7 @@ export class Bildpruefung {
   // Pause von Hand: keine Ansagen und keine Wechsel; danach beginnt die 5-s-Frist neu
   handPause(an, t) {
     this.zu(t); this.ruhe = an; if (this.offen) { this.offen.bis = t; this.offen = null; }
-    if (!an) { this.zustand = 'da'; this.letztPaar = t; }
+    if (!an) { this.zustand = 'da'; this.letztPaar = t; this.erinnert = 0; }
   }
   darf(art, t) {
     if (this.nurAnzeige) return true;
