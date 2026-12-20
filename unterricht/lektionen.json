@@ -1,5 +1,5 @@
 [
   { "id": "lektion1", "name": "Lektion 1", "datei": "lektion.json", "dauer_min": 26 },
   { "id": "lektion2", "name": "Lektion 2 – Galopp aufbauen", "datei": "lektion2.json", "dauer_min": 38 },
-  { "id": "lektion3", "name": "Lektion 3 – Frei, Coach, Frei", "datei": "lektion3.json", "dauer_min": 30 }
+  { "id": "lektion3", "name": "Lektion 3 – Frei, Training, Frei", "datei": "lektion3.json", "dauer_min": 30 }
 ]

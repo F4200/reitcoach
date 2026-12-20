@@ -640,7 +640,7 @@ function lessonData() {
   const p = K.plan, t = K.endPT ?? planT(), ok = K.gang.filter(g => g[1] && g[2]), hit = ok.filter(g => g[1] === g[2]).length;
   const an = K.lek.log.filter(e => e.kind !== 'pause').map(e => e.s).sort((a, b) => a - b); let mx = 0; for (let i = 0; i < an.length; i++) { let n = 0; for (let j = i; j < an.length && an[j] < an[i] + 60; j++) n++; mx = Math.max(mx, n); }
   return { kennung: K.kennung, plan: p.name, plan_datei: K.file, plan_stand: p.stand, version: VERSION, start_utc: K.startUTC, ende: K.ende || 'läuft', plan_zeit_s: Math.round(Math.max(0, t)), kamera: K.cam, ...(K.ohneBild ? { ohne_bilderkennung: K.ohneBild } : {}),
-    segmente: p.segmente.map(s => ({ id: s.id, start_s: s.start_s, ende_s: s.ende_s, gang: s.gang, hand: s.hand, phase: s.phase, ...(K.phasen ? { teil: s.typ === 'frei' ? 'frei' : 'coach' } : {}) })),
+    segmente: p.segmente.map(s => ({ id: s.id, start_s: s.start_s, ende_s: s.ende_s, gang: s.gang, hand: s.hand, phase: s.phase, ...(K.phasen ? { teil: s.typ === 'frei' ? 'frei' : 'training' } : {}) })),
     ansagen: K.lek.log.map(e => ({ s: +e.s.toFixed(1), code: e.code, art: e.kind, text: e.text, dauer_s: +e.dur.toFixed(2), ...(K.phasen ? { teil: K.lek.teil(Math.min(e.t + 0.5, K.lek.end - 0.01)) } : {}), ...(e.quelle ? { quelle: e.quelle } : {}) })),
     ...(K.phasen ? { phasen: phasenBericht() } : {}),
     max_ansagen_60s: mx, pausen: K.lek.pausen,
@@ -648,11 +648,11 @@ function lessonData() {
     gang_passt_prozent: ok.length ? Math.round(100 * hit / ok.length) : null, gang_erkannt_s: ok.length };
 }
 function saveDraft() { if (!K || !K.startPerf) return; store('rc_lek_last', { version: VERSION, summary: null, ansagen: log, lektion: lessonData(), ...mwData(), ...zusatz(), fertig: false, sent: false, gespeichert_utc: new Date().toISOString() }); }
-// ---------- Phasen frei/coach (nur Pläne mit Abschnitten vom Typ "frei", z. B. Lektion 3) ----------
+// ---------- Phasen frei/Training (nur Pläne mit Abschnitten vom Typ "frei", z. B. Lektion 3) ----------
 // Aufeinanderfolgende Abschnitte mit gleichem Teil bilden eine Phase. Zeit mit Paar im Bild zählt in Echtzeit (auch während Pausen).
 function phasenAus(lek) {
   if (!lek.segs.some(s => s.typ === 'frei')) return null;
-  const P = []; for (const s of lek.segs) { const teil = s.typ === 'frei' ? 'frei' : 'coach', l = P[P.length - 1]; if (l && l.teil === teil && l.bis_s === s.start_s) l.bis_s = s.ende_s; else P.push({ nr: P.length + 1, teil, von_s: s.start_s, bis_s: s.ende_s, zeit_s: 0, paar_s: 0, pause_s: 0 }); }
+  const P = []; for (const s of lek.segs) { const teil = s.typ === 'frei' ? 'frei' : 'training', l = P[P.length - 1]; if (l && l.teil === teil && l.bis_s === s.start_s) l.bis_s = s.ende_s; else P.push({ nr: P.length + 1, teil, von_s: s.start_s, bis_s: s.ende_s, zeit_s: 0, paar_s: 0, pause_s: 0 }); }
   return P;
 }
 const phaseAt = t => K.phasen?.find(p => t >= p.von_s && t < p.bis_s) || (t >= K.lek.end ? K.phasen?.[K.phasen.length - 1] : K.phasen?.[0]);
@@ -663,15 +663,15 @@ function phasenBericht() {
     const gs = K.gang.filter(g => g[0] >= p.von_s && g[0] < p.bis_s), gang = {}; for (const g of gs) { const k = g[2] || 'unsicher'; gang[k] = (gang[k] || 0) + 1; }
     const ok = gs.filter(g => g[2] && g[1] && g[1] !== 'frei');
     return { nr: p.nr, teil: p.teil, von_s: p.von_s, bis_s: p.bis_s, ansagen: an.length, feste: n('fest'), hilfen: n('hilfe'), korrekturen: n('korrektur'), lob: n('lob'), max_ansagen_60s: mx,
-      gang_s: gang, gang_passt_prozent: p.teil === 'coach' && ok.length ? Math.round(100 * ok.filter(g => g[1] === g[2]).length / ok.length) : null,
+      gang_s: gang, gang_passt_prozent: p.teil === 'training' && ok.length ? Math.round(100 * ok.filter(g => g[1] === g[2]).length / ok.length) : null,
       zeit_s: p.zeit_s, paar_s: p.paar_s, paar_prozent: p.zeit_s ? Math.round(100 * p.paar_s / p.zeit_s) : null, pause_s: p.pause_s };
   });
 }
 function phasenHtml(L) {
   if (!L.phasen) return '';
   const g = x => Object.entries(x).map(([k, v]) => k + ' ' + mmss(v)).join(', ') || '–';
-  return '<h3>Phasen (frei / Coach)</h3><table><tr><td>Phase</td><td>Korrekturen · Lob · Hilfen · fest · max/60 s</td><td>Gang (erkannt)</td><td>Paar im Bild</td></tr>' +
-    L.phasen.map(p => `<tr><td>${p.nr}. ${p.teil === 'frei' ? 'frei' : 'Coach'} ${mmss(p.von_s)}–${mmss(p.bis_s)}</td><td>${p.korrekturen} · ${p.lob} · ${p.hilfen} · ${p.feste} · ${p.max_ansagen_60s}</td><td>${g(p.gang_s)}${p.gang_passt_prozent === null ? '' : ' (passt ' + p.gang_passt_prozent + ' %)'}</td><td>${p.paar_prozent === null ? '–' : p.paar_prozent + ' % von ' + mmss(p.zeit_s)}</td></tr>`).join('') + '</table>';
+  return '<h3>Phasen (frei / Training)</h3><table><tr><td>Phase</td><td>Korrekturen · Lob · Hilfen · fest · max/60 s</td><td>Gang (erkannt)</td><td>Paar im Bild</td></tr>' +
+    L.phasen.map(p => `<tr><td>${p.nr}. ${p.teil === 'frei' ? 'frei' : 'Training'} ${mmss(p.von_s)}–${mmss(p.bis_s)}</td><td>${p.korrekturen} · ${p.lob} · ${p.hilfen} · ${p.feste} · ${p.max_ansagen_60s}</td><td>${g(p.gang_s)}${p.gang_passt_prozent === null ? '' : ' (passt ' + p.gang_passt_prozent + ' %)'}</td><td>${p.paar_prozent === null ? '–' : p.paar_prozent + ' % von ' + mmss(p.zeit_s)}</td></tr>`).join('') + '</table>';
 }
 function lessonRows() {
   const L = lessonData(), n = k => L.ansagen.filter(a => a.art === k).length;

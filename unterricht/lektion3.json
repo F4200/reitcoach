@@ -1,5 +1,5 @@
 {
- "name": "Lektion 3 – Frei, Coach, Frei",
+ "name": "Lektion 3 – Frei, Training, Frei",
  "version": 1,
  "stand": "2026-12-20",
  "status": "v2.0.10-test, Abschnitte \"frei\": nur Kamera-Korrekturen und Lob",
@@ -35,7 +35,7 @@
    "ende_s": 660,
    "gang": "Schritt",
    "hand": "rechts",
-   "phase": "Coach: Schritt, Zügel aufnehmen",
+   "phase": "Training: Schritt, Zügel aufnehmen",
    "pool_hilfen": [
     "H22",
     "H23",
@@ -53,7 +53,7 @@
    "ende_s": 840,
    "gang": "Trab",
    "hand": "rechts",
-   "phase": "Coach: Trab rechts",
+   "phase": "Training: Trab rechts",
    "pool_hilfen": [
     "H21",
     "H22",
@@ -77,7 +77,7 @@
    "ende_s": 855,
    "gang": "Schritt",
    "hand": "rechts",
-   "phase": "Coach: Übergänge",
+   "phase": "Training: Übergänge",
    "pool_hilfen": [],
    "pool_lob": [],
    "hilfen_pro_min": 0
@@ -88,7 +88,7 @@
    "ende_s": 900,
    "gang": "Trab",
    "hand": "rechts",
-   "phase": "Coach: Übergänge",
+   "phase": "Training: Übergänge",
    "pool_hilfen": [],
    "pool_lob": [],
    "hilfen_pro_min": 0
@@ -99,7 +99,7 @@
    "ende_s": 960,
    "gang": "Schritt",
    "hand": "wechsel",
-   "phase": "Coach: Schritt, Handwechsel",
+   "phase": "Training: Schritt, Handwechsel",
    "pool_hilfen": [
     "H30",
     "H31",
@@ -114,7 +114,7 @@
    "ende_s": 1140,
    "gang": "Trab",
    "hand": "links",
-   "phase": "Coach: Trab links",
+   "phase": "Training: Trab links",
    "pool_hilfen": [
     "H21",
     "H22",
@@ -138,7 +138,7 @@
    "ende_s": 1200,
    "gang": "Schritt",
    "hand": "links",
-   "phase": "Coach: Schritt, Zügel lang",
+   "phase": "Training: Schritt, Zügel lang",
    "pool_hilfen": [
     "H30",
     "H31",
@@ -164,12 +164,12 @@
   {
    "t_s": 540,
    "id": "F35",
-   "text": "In einer Minute beginnt der Coach-Teil."
+   "text": "In einer Minute beginnt das Training."
   },
   {
    "t_s": 600,
    "id": "F36",
-   "text": "Jetzt beginnt der Coach-Teil. Wir nehmen die Zügel auf."
+   "text": "Jetzt beginnt das Training. Wir nehmen die Zügel auf."
   },
   {
    "t_s": 649,
@@ -239,7 +239,7 @@
   {
    "t_s": 1200,
    "id": "F37",
-   "text": "Der Coach-Teil ist vorbei. Jetzt reitest du wieder frei, ich gebe dir nur noch Tipps."
+   "text": "Das Training ist vorbei. Jetzt reitest du wieder frei, ich gebe dir nur noch Hinweise."
   },
   {
    "t_s": 1790,
@@ -272,21 +272,21 @@
   "L25": "Sehr schön, das passt so.",
   "F31": "Jetzt die Zügel langsam aufnehmen.",
   "F32": "Und jetzt durchparieren zum Schritt.",
-  "F35": "In einer Minute beginnt der Coach-Teil.",
-  "F36": "Jetzt beginnt der Coach-Teil. Wir nehmen die Zügel auf.",
-  "F37": "Der Coach-Teil ist vorbei. Jetzt reitest du wieder frei, ich gebe dir nur noch Tipps."
+  "F35": "In einer Minute beginnt das Training.",
+  "F36": "Jetzt beginnt das Training. Wir nehmen die Zügel auf.",
+  "F37": "Das Training ist vorbei. Jetzt reitest du wieder frei, ich gebe dir nur noch Hinweise."
  },
  "neue_sounds": {
   "F35": {
-   "text": "In einer Minute beginnt der Coach-Teil.",
+   "text": "In einer Minute beginnt das Training.",
    "datei": "s121"
   },
   "F36": {
-   "text": "Jetzt beginnt der Coach-Teil. Wir nehmen die Zügel auf.",
+   "text": "Jetzt beginnt das Training. Wir nehmen die Zügel auf.",
    "datei": "s122"
   },
   "F37": {
-   "text": "Der Coach-Teil ist vorbei. Jetzt reitest du wieder frei, ich gebe dir nur noch Tipps.",
+   "text": "Das Training ist vorbei. Jetzt reitest du wieder frei, ich gebe dir nur noch Hinweise.",
    "datei": "s123"
   }
  }

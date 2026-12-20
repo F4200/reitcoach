@@ -409,7 +409,7 @@ export class Lektion {
   segAt(t) { return this.segs.find(s => t >= s.start_s && t < s.ende_s) || null; }
   // Abschnitt vom Typ "frei": keine Hilfen aus dem Plan, nur Kamera-Korrekturen und Lob, eigene Obergrenze
   frei(t) { return this.segAt(t)?.typ === 'frei'; }
-  teil(t) { const s = this.segAt(t); return s ? (s.typ === 'frei' ? 'frei' : 'coach') : null; }
+  teil(t) { const s = this.segAt(t); return s ? (s.typ === 'frei' ? 'frei' : 'training') : null; }
   nextFixed() { return this.fixed[this.fi] || null; }
   text(code) { return this.plan.sprechtexte?.[code] || code; }
   // Obergrenze: kein 60-s-Fenster mit mehr als maxMin Ansagen (gespielte + geplante feste + neue)
