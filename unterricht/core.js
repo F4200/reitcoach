@@ -317,6 +317,78 @@ export class Coach {
   }
 }
 
+// ---------- Bildprüfung: sind Pferd und Reiter im Bild? (Lektion und Freies Reiten, ohne DOM) ----------
+export const BILD = {
+  START_S: 3,       // so lange muss das Paar erkannt sein, bevor es losgeht
+  WEG_S: 5,         // länger nicht erkannt -> "weg" (Lektion pausiert)
+  WIEDER_S: 3,      // so lange wieder erkannt -> weiter
+  ERINNERN_S: 60,   // Erinnerung höchstens so oft
+  WERT_S: 5,        // Lob nur mit Messwerten aus dieser Zeit
+  ALT_S: 2,         // so lange gilt die letzte Auswertung, wenn kein neues Bild fertig wurde
+  ANTEIL: 0.5,      // Anteil der Bilder einer Sekunde, in denen Pferd bzw. Reiter erkannt sein muss
+};
+const WERTE = ['ang', 'gaze', 'lean', 'hand', 'elbow', 'heel'];
+// Zeit t = Sekunden seit Beginn (läuft in Pausen weiter). frame() je ausgewertetem Bild, tick() regelmäßig.
+// zustand: 'start' (noch nie erkannt), 'da', 'weg'. Im Anzeige-Modus gibt es nur Ampel und Statistik, keine Sperre.
+export class Bildpruefung {
+  constructor(t = 0, o = {}) {
+    this.nurAnzeige = !!o.nurAnzeige; this.t0 = t; this.zustand = 'start'; this.ruhe = false;
+    this.sek = Math.floor(t); this.n = this.nP = this.nR = this.nB = 0; this.tPaar = null;
+    this.pferd = this.reiter = this.paar = this.steht = false; this.teils = false;
+    this.ok = 0; this.letztPaar = t; this.letztBild = -99; this.letztWert = -99; this.letztAnsage = null;
+    this.sekunden = 0; this.sekPaar = 0; this.startBei = null; this.luecken = []; this.offen = null;
+  }
+  frame(t, r) {
+    this.zu(t);
+    const p = !!r.hb, b = p && !!r.rider; this.n++; this.letztBild = t; if (p) this.nP++; if (b) { this.nR++; this.nB++; this.tPaar = t; }
+    if (WERTE.some(k => r[k] !== undefined)) this.letztWert = t;
+  }
+  // abgelaufene Sekunden abschließen
+  zu(t) {
+    for (const s = Math.floor(t); this.sek < s; this.sek++) {
+      if (this.steht) { this.pferd = this.reiter = this.paar = this.teils = false; this.ok = 0; }
+      else if (this.n) {
+        const q = x => x / this.n >= BILD.ANTEIL; this.pferd = q(this.nP); this.reiter = q(this.nR); this.paar = q(this.nB); this.teils = !this.paar && this.nP > 0;
+        if (this.paar) { this.ok++; this.letztPaar = this.tPaar; } else this.ok = 0;
+      } else if (this.sek + 1 - this.letztBild > BILD.ALT_S) { this.pferd = this.reiter = this.paar = this.teils = false; this.ok = 0; }
+      this.n = this.nP = this.nR = this.nB = 0;
+      if (!this.ruhe) { this.sekunden++; if (this.paar) this.sekPaar++; }
+    }
+  }
+  // steht: seit wie vielen Sekunden das Kamerabild eingefroren ist (0 = läuft). Liefert { neu: 'da'|'weg'|null, ansage: [Kürzel] }
+  tick(t, steht = 0) {
+    if (steht && !this.steht) this.letztPaar = Math.min(this.letztPaar, t - steht);
+    this.steht = !!steht; if (steht) { this.pferd = this.reiter = this.paar = this.teils = false; this.ok = 0; }
+    this.zu(t);
+    const e = { neu: null, ansage: [] }; if (this.nurAnzeige || this.ruhe) return e;
+    const sag = (...k) => { this.letztAnsage = t; e.ansage = k; };
+    if (this.zustand === 'da') {
+      const wiederDa = !steht && this.n && this.nB / this.n >= BILD.ANTEIL; // laufende Sekunde zählt schon mit, sonst pausiert eine 4-s-Lücke
+      if (t - this.letztPaar > BILD.WEG_S && !wiederDa) { this.zustand = e.neu = 'weg'; this.offen = { von: this.letztPaar, ab: t, bis: null }; this.luecken.push(this.offen); if (steht) sag('B01'); else sag('B01', 'B02'); }
+    } else if (this.ok >= (this.zustand === 'start' ? BILD.START_S : BILD.WIEDER_S)) {
+      if (this.zustand === 'start') this.startBei = t; if (this.offen) { this.offen.bis = t; this.offen = null; }
+      this.zustand = e.neu = 'da';
+    } else if (!this.ok) {
+      if (this.letztAnsage === null) { if (t - this.t0 >= BILD.WEG_S) sag('B01'); }
+      else if (t - this.letztAnsage >= BILD.ERINNERN_S) sag(steht ? 'B01' : 'B02'); // stehendes Bild: "Bitte zurück ins Bild" wäre falsch
+    }
+    return e;
+  }
+  // Pause von Hand: keine Ansagen und keine Wechsel; danach beginnt die 5-s-Frist neu
+  handPause(an, t) {
+    this.zu(t); this.ruhe = an; if (this.offen) { this.offen.bis = t; this.offen = null; }
+    if (!an) { this.zustand = 'da'; this.letztPaar = t; }
+  }
+  darf(art, t) {
+    if (this.nurAnzeige) return true;
+    if (this.zustand !== 'da' || !this.paar) return false;
+    return art !== 'lob' || t - this.letztWert <= BILD.WERT_S;
+  }
+  ampel() { return this.paar ? 'gruen' : this.pferd || this.reiter || this.teils ? 'gelb' : 'rot'; }
+  text() { return 'Pferd ' + (this.pferd ? '✓' : '✗') + ' Reiter ' + (this.reiter ? '✓' : '✗'); }
+  prozent() { return this.sekunden ? Math.round(100 * this.sekPaar / this.sekunden) : null; }
+}
+
 // ---------- Unterrichtsmodus: Zeitplan einer Lektion (ohne DOM, auch für den Node-Test) ----------
 // Zeit t = Plan-Zeit in Sekunden (Pausen nicht mitgezählt). Ansagen beginnen um "lead" Sekunden früher,
 // weil die Stimme erst ca. 0,3 s nach Dateistart einsetzt. dur(code) = Länge der Tondatei in Sekunden.
@@ -331,6 +403,7 @@ export class Lektion {
     this.end = plan.dauer_s ?? this.segs[this.segs.length - 1].ende_s;
     this.log = []; this.pausen = []; this.busyUntil = -99; this.lastFixedEnd = -99;
     this.seg = null; this.next = Infinity; this.slot = 0; this.ptr = {};
+    this.darf = o.darf || null; this.gesperrt = { hilfe: 0, lob: 0 }; this._gz = null; // darf(art) -> false: Hilfe wartet auf das Paar, Lob fällt aus
   }
   segAt(t) { return this.segs.find(s => t >= s.start_s && t < s.ende_s) || null; }
   nextFixed() { return this.fixed[this.fi] || null; }
@@ -365,6 +438,10 @@ export class Lektion {
     const lob = s.pool_lob.length && this.slot % 3 === 2, pool = lob ? s.pool_lob : s.pool_hilfen, key = pool.join();
     const code = pool[(this.ptr[key] || 0) % pool.length], d = this.dur(code);
     if (!this.canPlay(t, d, lob ? 'lob' : 'hilfe') || t + d > s.ende_s) return null;      // warten, bis es passt
+    if (this.darf && !this.darf(lob ? 'lob' : 'hilfe')) {
+      const z = s.id + '/' + this.slot; if (this._gz !== z) { this._gz = z; this.gesperrt[lob ? 'lob' : 'hilfe']++; } // jede Ansage nur einmal zählen
+      if (lob) this.slot++; return null;
+    }
     this.ptr[key] = (this.ptr[key] || 0) + 1; this.slot++;
     this.next = Math.max(this.next + 60 / s.hilfen_pro_min, t + d + this.gap);
     return this.add(t, code, lob ? 'lob' : 'hilfe', d);
@@ -372,7 +449,7 @@ export class Lektion {
   // Korrektur aus der Kamera anbieten: true = darf gespielt werden (wird dann eingetragen)
   offer(t, text, d, code = null) { if (!this.canPlay(t, d, 'korrektur')) return false; this.add(t, code, 'korrektur', d, text); return true; }
   canCorrect(t, d = 2.5) { return this.canPlay(t, d, 'korrektur'); }
-  pauseStart(t, wall) { this.pausen.push({ t: +t.toFixed(1), von: wall, bis: null }); }
+  pauseStart(t, wall, art = 'hand') { this.pausen.push({ t: +t.toFixed(1), von: wall, bis: null, art }); }
   pauseEnd(t, wall) { const p = this.pausen[this.pausen.length - 1]; if (p && !p.bis) p.bis = wall; this.busyUntil = Math.max(this.busyUntil, t); }
   done(t) { return t >= this.end; }
   info(t) {

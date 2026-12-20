@@ -1,5 +1,5 @@
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.mjs';
-import { Coach, S, RULES, Lektion } from './core.js';
+import { Coach, S, RULES, Lektion, Bildpruefung } from './core.js?v=2.0.9';
 import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern } from './aufnahme.js';
 
 const $ = id => document.getElementById(id);
@@ -15,7 +15,7 @@ $('mw').checked = !!OPT.mw; $('rec').checked = !!OPT.rec; $('kz').value = OPT.re
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
 let seg, pose;
-const VERSION = 'v2.0.8-test';
+const VERSION = 'v2.0.9-test';
 let backend = 'CPU';
 const ladeHaupt = async () => {
   const opt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
@@ -90,6 +90,7 @@ function getPatch(box) {
 
 // ---------- Sprache ----------
 // Ansagen als fertige Tondateien (laufen auf iOS über Kopfhörer wie Musik), Sprachsynthese nur als Notlösung
+let tonBis = 0; // bis dahin läuft noch eine Ansage (performance.now)
 let voice = null, muted = false, busyUntil = 0, nSaid = 0, unlocked = false, sIdx = { 'Coach startet.': 's00' };
 // Web Audio: einmal per Fingertipp gestartet, danach dürfen Ansagen jederzeit kommen (iOS)
 try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { } // auch bei Stumm-Schalter
@@ -109,10 +110,10 @@ async function loadSounds() {
 function playBuf(n) {
   const b = n && bufs[n]; if (!actx || !b) return null;
   if (actx.state !== 'running') actx.resume();
-  const s = actx.createBufferSource(); s.buffer = b; s.connect(actx.destination); if (rec?.mix) s.connect(rec.mix); s.start(); cur = s;
+  const s = actx.createBufferSource(); s.buffer = b; s.connect(actx.destination); if (rec?.mix) s.connect(rec.mix); s.start(); cur = s; tonBis = Math.max(tonBis, performance.now() + 1000 * b.duration);
   snd('Ton ok · ' + (++nSaid) + ' Ansagen · ' + actx.state); return b.duration;
 }
-function stopSound() { try { cur?.stop(); } catch { } cur = null; try { speechSynthesis.cancel(); } catch { } }
+function stopSound() { tonBis = 0; try { cur?.stop(); } catch { } cur = null; try { speechSynthesis.cancel(); } catch { } }
 // Bluetooth wach halten (nur Lektion und Kurztest): fast unhörbarer Dauerton, damit der Kopfhörer nicht einschläft und das erste Wort fehlt
 let btOsc = null;
 function btStart() { // im Fingertipp aufrufen
@@ -134,7 +135,7 @@ function tts(text) {
   try { if (speechSynthesis.speaking) speechSynthesis.cancel(); speechSynthesis.resume(); } catch { }
   const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; if (voice) u.voice = voice; u.volume = 1;
   u.onstart = () => snd('Ton ok (Synth) · ' + (++nSaid)); u.onerror = e => snd('Ton-Fehler: ' + e.error);
-  speechSynthesis.speak(u);
+  speechSynthesis.speak(u); tonBis = Math.max(tonBis, performance.now() + 900 + text.length * 70);
 }
 function speak(text) {
   busyUntil = performance.now() + 900 + text.length * 70;
@@ -184,14 +185,71 @@ function starteAufnahme(mitBild, kennung) {
   recFehler = null; if (!$('rec').checked) return;
   const A = rec = new Aufnahme({ vid, actx, mikro, mitBild, kennung, kopf: { version: VERSION, reiter: OPT.reiter, lektion_id: K?.kennung || null }, melde: t => hinweis(t), einblendung: () => ({
     zeit: mmss((performance.now() - t0) / 1000), gang: 'Gang roh ' + (last?.gaitRaw || '–') + ' / geglättet ' + (last?.gait || '–'),
-    ansage: banner && performance.now() - banner.w < 3500 ? banner.msg[0] : '', hinweis: kam?.steht ? 'Kamerabild steht' : '' }) });
+    ansage: banner && performance.now() - banner.w < 3500 ? banner.msg[0] : '', hinweis: kam?.steht ? 'Kamerabild steht' : $('bildhinweis').hidden ? '' : $('bh-t').textContent }) });
   if (mikroFehler) A.merke('ohne Mikro (' + mikroFehler + ')');
   $('rec-an').hidden = false;
   A.start().catch(e => { recFehler = e.message; hinweis('Aufnahme nicht möglich: ' + e.message); $('rec-an').hidden = true; if (rec === A) rec = null; A.stop(); mikroZu(); });
   A.takt = setInterval(() => A.bericht({ version: VERSION, summary: null, ansagen: log, ...(K ? { lektion: lessonData() } : {}), ...mwData(), ...zusatz(), fertig: false, sent: false }, false), 30000);
 }
 // Zusatzfelder im Bericht
-const zusatz = () => ({ reiter: OPT.reiter || null, lektion_id: K?.kennung || null, ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
+const zusatz = () => ({ reiter: OPT.reiter || null, lektion_id: K?.kennung || null, ...(BP ? { bild: bildBericht() } : {}), ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
+
+// ---------- Gemeinsame Bildprüfung (Logik: Bildpruefung in core.js): Ampel, Hinweis, Ansage, Pause der Lektion ----------
+// Ein Takt für alles: erst Einfrieren/Kamera-Neustart (kamPruefen), dann Pferd/Reiter. Stehendes Bild zählt als "nicht erkannt".
+let BP = null, bildSperre = {}, bildLog = [];
+const BILD_TEXT = { B01: 'Ich kann euch gerade nicht sehen.', B02: 'Bitte zurück ins Bild.' };
+const bildZeit = () => vid.srcObject || K ? (performance.now() - t0) / 1000 : vid.currentTime;
+function bildStart(nurAnzeige) { BP = new Bildpruefung(bildZeit(), { nurAnzeige }); bildAnzeige(); }
+function bildWeg() { BP = null; bildSperre = {}; bildLog = []; $('ampel').hidden = $('bildhinweis').hidden = true; }
+function bildTakt() { kamPruefen(); bildTick(); }
+function bildTick() {
+  if (!BP || !running) return;
+  const t = bildZeit(), e = BP.tick(t, kam?.steht ? Math.max(0.1, (performance.now() - kam.neuW) / 1000) : 0);
+  if (e.neu === 'weg' && K) bildPause();
+  if (e.ansage.length) bildAnsage(e.ansage, t);
+  bildAnzeige();
+}
+function bildAnsage(codes, t) {
+  const B = BP, dauer = c => bufs[KZ[c]]?.duration ?? 0.9 + BILD_TEXT[c].length * 0.07; let w = Math.max(performance.now(), tonBis ? tonBis + 200 : 0);
+  for (const c of codes) {
+    const ab = w, n = KZ[c]; w += 1000 * dauer(c) + 100; bildLog.push({ s: +t.toFixed(1), code: n || 'TTS', text: BILD_TEXT[c] });
+    setTimeout(() => {
+      if (!running || BP !== B || B.ruhe) return;
+      if (!muted && playBuf(n) === null) tts(BILD_TEXT[c]);
+      if (K) noteLesson(K.lek.add(planT(), c, 'pause', dauer(c), BILD_TEXT[c]));
+      else { banner = { msg: [BILD_TEXT[c], 'info'], w: performance.now() }; showBanner(); log.push({ t: Math.round(t), text: BILD_TEXT[c], kind: 'info', code: n || 'TTS', art: 'bild' }); $('cnt').textContent = 'Ansagen: ' + log.length; }
+    }, Math.max(0, ab - performance.now()));
+  }
+  tonBis = w; busyUntil = Math.max(busyUntil, w);
+}
+const bildOk = () => !BP || BP.nurAnzeige || (BP.zustand === 'da' && performance.now() > tonBis + 200); // Planuhr darf laufen
+function bildDarf(art) { return !BP || BP.darf(art, bildZeit()); }
+const bildGesperrt = art => bildSperre[art] = (bildSperre[art] || 0) + 1;
+function bildAnzeige() {
+  const a = $('ampel'), h = $('bildhinweis'); a.hidden = !running || !(BP || K?.ohneBild);
+  if (!BP) { a.className = ''; a.textContent = 'ohne Bild-Erkennung'; h.hidden = true; return; }
+  a.className = BP.ampel(); a.textContent = BP.text();
+  const zeig = !BP.nurAnzeige && !BP.ruhe && BP.zustand !== 'da'; h.hidden = !zeig; if (!zeig) return;
+  const was = BP.steht ? 'Kamerabild steht' : !BP.pferd ? 'Kein Pferd im Bild' : !BP.reiter ? 'Kein Reiter im Bild' : 'Pferd und Reiter erkannt';
+  const pause = K && BP.zustand === 'weg'; $('bh-t').textContent = pause ? 'Lektion pausiert' : was;
+  $('bh-u').textContent = pause ? was + ' · geht von selbst weiter' : K ? 'Lektion startet, sobald Pferd und Reiter erkannt sind' : '';
+}
+// Erkennung fehlt oder ist ausgefallen: Lektion nur mit Ton weiter (wie ohne Kamera)
+function bildAus(grund) {
+  if (!K || !running) return; console.warn('Bilderkennung:', grund);
+  BP?.nurAnzeige || (K.ohneBild = grund); BP = null; hinweis('Lektion läuft nur mit Ton: ' + grund, 10000); $('l-cam').textContent = 'Kamera: ohne Erkennung (nur Ton)'; bildAnzeige();
+}
+function bildBericht() {
+  const abs = s => new Date(Date.now() + 1000 * (s - bildZeit())).toISOString(), r = x => +x.toFixed(1), jetzt = BP.ende ?? bildZeit();
+  return { nur_anzeige: BP.nurAnzeige, paar_prozent: BP.prozent(), geprueft_s: BP.sekunden, start_nach_s: BP.startBei === null ? null : r(BP.startBei - BP.t0),
+    ohne_bild: BP.luecken.map(l => ({ weg_seit_s: r(l.von), erkannt_weg_s: r(l.ab), wieder_da_s: l.bis === null ? null : r(l.bis), dauer_s: r((l.bis ?? jetzt) - l.ab), ...(vid.srcObject ? { von_utc: abs(l.ab) } : {}) })),
+    gesperrte_ansagen: { ...bildSperre, ...(K ? { hilfe: K.lek.gesperrt.hilfe, lob: K.lek.gesperrt.lob } : {}) }, bild_ansagen: bildLog };
+}
+function bildRows() {
+  if (!BP) return []; const b = bildBericht(), g = Object.entries(b.gesperrte_ansagen).filter(([, v]) => v), N = { lob: 'Lob', hilfe: 'Hilfe', korrektur: 'Korrektur', info: 'Gang/Info' };
+  return [['Pferd und Reiter im Bild', b.paar_prozent === null ? '–' : b.paar_prozent + ' % der Zeit'], ['Pausen ohne Bild', b.nur_anzeige ? 'aus (Kurztest)' : b.ohne_bild.length + (b.ohne_bild.length ? ' (' + b.ohne_bild.map(l => 'bei ' + mmss(l.erkannt_weg_s) + ', ' + Math.round(l.dauer_s) + ' s').join('; ') + ')' : '')],
+    ['Gesperrte Ansagen', g.length ? g.map(([k, v]) => N[k] + ' ' + v).join(' · ') : '0']];
+}
 
 // ---------- Kamera-Einfrieren: 3 s kein neues Bild -> Hinweis und Kamera-Neustart (höchstens 3x je Einheit) ----------
 const STEHT_S = 3, MAX_NEUSTART = 3;
@@ -199,7 +257,7 @@ let kam = null;
 const kc = Object.assign(document.createElement('canvas'), { width: 64, height: 48 }), kx = kc.getContext('2d', { willReadFrequently: true });
 const sek = () => +(K ? planT() : (performance.now() - t0) / 1000).toFixed(1);
 function kamStatus() { const t = vid.srcObject?.getVideoTracks()[0]; if (!t) return { an: false }; const s = t.getSettings?.() || {}; return { an: true, name: t.label, zustand: t.readyState, stumm: t.muted, breite: s.width ?? vid.videoWidth, hoehe: s.height ?? vid.videoHeight, bilder_pro_s: s.frameRate ?? null }; }
-function kamStart() { kamStop(); kam = { start: kamStatus(), ereignisse: [], neustarts: 0, steht: null, alt: null, neuW: performance.now(), pruefW: performance.now(), laeuft: false }; if (kam.start.an) kam.timer = setInterval(kamPruefen, 500); }
+function kamStart() { kamStop(); kam = { start: kamStatus(), ereignisse: [], neustarts: 0, steht: null, alt: null, neuW: performance.now(), pruefW: performance.now(), laeuft: false }; if (kam.start.an) kam.timer = setInterval(bildTakt, 500); }
 function kamStop() { if (kam) clearInterval(kam.timer); }
 const kamBericht = () => ({ status_start: kam.start, einfrier_ereignisse: kam.ereignisse.map(e => e === kam.steht ? { ...e, dauer_s: +((performance.now() - kam.neuW) / 1000).toFixed(1) } : e), neustarts: kam.neustarts });
 function kamPruefen() {
@@ -239,8 +297,9 @@ async function startSession(src) {
   if (!vid.srcObject) { vid.pause(); vid.currentTime = 0; } // Datei: Bild fuer Bild (VIDEO_STEP), nicht in Echtzeit
   try { wake = await navigator.wakeLock?.request('screen'); } catch { }
   $('start').style.display = 'none'; $('panel').hidden = false; $('bar').hidden = false; $('report').style.display = 'none'; $('lmbar').hidden = !learnOn;
-  coach = new Coach(FREQ[$('freq').value]); resetStats(); log = []; running = true; t0 = performance.now(); kam = null; recFehler = null;
+  coach = new Coach(FREQ[$('freq').value]); resetStats(); log = []; running = true; t0 = performance.now(); kam = null; recFehler = null; bildWeg();
   if (src === 'cam') { last = null; banner = null; kamStart(); starteAufnahme(true, 'frei'); }
+  bildStart(false);
   vid.onended = () => stopSession();
   loop();
 }
@@ -253,8 +312,11 @@ async function loop() {
     if (kam?.steht) { await sleep(200); continue; } // stehendes Bild nicht auswerten
     const t = vid.srcObject ? (performance.now() - t0) / 1000 : vid.currentTime;
     const r = await coach.step(t, vid.videoWidth, vid.videoHeight, getPatch, run);
+    if (!running) break;
+    if (BP) { BP.frame(bildZeit(), r); bildTick(); }
     last = r; if (K) K.lastFrameW = performance.now(); record(r); sample(r); messwerte(r); draw(r); panel(r);
     if (r.msg && TEXT_NEU[r.msg[0]]) r.msg = [TEXT_NEU[r.msg[0]], r.msg[1]];
+    if (r.msg) { const art = { p: 'lob', c: 'korrektur' }[r.msg[1]] || 'info'; if (!bildDarf(art)) { bildGesperrt(art); r.msg = null; } }
     if (r.msg && K) lessonCorrection(r.msg);
     else if (r.msg) { banner = { msg: r.msg, w: performance.now() }; say(r.msg[0]); $('cnt').textContent = 'Ansagen: ' + (log.length + 1); log.push({ t: Math.round(t), text: r.msg[0], kind: r.msg[1], code: sIdx[r.msg[0]] || 'TTS' }); }
     n++; const now = performance.now(); if (now - tf > 2000) { $('fps').textContent = (n * 1000 / (now - tf)).toFixed(1) + ' Bilder/s'; n = 0; tf = now; }
@@ -329,6 +391,7 @@ function panel(r) {
 // ---------- Bericht ----------
 function stopSession() {
   if (!running) return; // Video-Ende und Stopp-Knopf dürfen nicht beide den Bericht bauen
+  if (BP) { BP.ende = bildZeit(); } const bRows = bildRows(), bRep = BP ? { bild: bildBericht() } : {}; $('ampel').hidden = $('bildhinweis').hidden = true;
   const A = rec, aFertig = A?.stop(); if (A) clearInterval(A.takt); kamStop(); $('hinweis').hidden = true; $('rec-an').hidden = true; // Aufnahme zuerst schließen
   running = false; speechSynthesis.cancel(); unlocked = false; try { wake?.release(); } catch { } wake = null;
   const isL = !!K, HK = isL ? 'rc_lek_hist' : 'rc_u_hist', LK = isL ? 'rc_lek_last' : 'rc_u_last';
@@ -354,6 +417,7 @@ function stopSession() {
   rows.unshift(['Gesamtpunkte', score === null ? '–' : score + ' / 100' + trend(score, prev?.score, 'up')]);
   rows.push(['Schrittpausen nach Arbeit', stats.walks], ['Längste Arbeitsphase ohne Pause', Math.round(stats.maxWork / 60 * 10) / 10 + ' min'], ['Quelle', src], ['Technik', VERSION + ' · ' + backend + ' · ' + $('fps').textContent]);
   if (isL) rows.unshift(...lessonRows());
+  rows.push(...bRows);
   if (kam?.ereignisse.length) rows.push(['Kamerabild eingefroren', kam.ereignisse.length + '× · Neustarts ' + kam.neustarts]);
   const behindRow = rows.find(r => r[0] === 'Anteil hinter der Senkrechten'); if (behindRow && behind !== null) behindRow[1] += trend(behind, prev?.behind, 'down');
   $('rep').innerHTML = '<table>' + rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('') + '</table>' +
@@ -366,7 +430,7 @@ function stopSession() {
   $('rep').insertAdjacentHTML('beforeend', '<h3>War es hilfreich für die Reiterin?</h3><div id="rate" style="display:flex;gap:8px;flex-wrap:wrap">' + [1, 2, 3, 4, 5].map(n => `<button data-n="${n}">${n}</button>`).join('') + '</div><div id="rate-info" style="color:#9a958b;margin-top:6px">1 = gar nicht, 5 = sehr</div>');
   lastSum = sum; lastHist = hist;
   $('rate').onclick = e => { const n = +e.target.dataset?.n; if (!n) return; sum.rating = n; try { localStorage.setItem(HK, JSON.stringify(hist)); } catch { } $('rate-info').textContent = 'Gespeichert: ' + n + ' von 5'; };
-  const cur = { version: VERSION, summary: sum, bericht: $('rep').innerText, ansagen: log, lernmodus: learn, ...mwData(), ...zusatz(), sent: false }; lastData = cur; rec = null;
+  const cur = { version: VERSION, summary: sum, bericht: $('rep').innerText, ansagen: log, lernmodus: learn, ...mwData(), ...zusatz(), ...bRep, sent: false }; lastData = cur; rec = null;
   if (isL) { cur.lektion = lessonData(); cur.fertig = true; }
   // Speicher voll: ohne Lernmodus-Daten versuchen, sonst alten Eintrag entfernen (nie einen alten Bericht weiterreichen)
   store(LK, cur);
@@ -474,7 +538,7 @@ function noteLesson(e) {
   log.push({ t: Math.round(e.s), text: e.text, kind: KIND[e.kind], code: e.code, art: e.kind });
   $('l-cnt').textContent = 'Ansagen: ' + K.lek.log.filter(x => x.kind !== 'pause').length + ' · zuletzt: ' + e.text;
 }
-async function startLesson(file, kennung) {
+async function startLesson(file, kennung, ohneSperre = false) {
   K = null; await checkUnsaved();
   let plan; try { plan = await (await fetch('./' + file, { cache: 'no-cache' })).json(); } catch (e) { status('Plan nicht geladen: ' + e.message); btStop(); return; }
   status('Lade Ansagen …'); await soundsReady;
@@ -484,24 +548,46 @@ async function startLesson(file, kennung) {
     const st = await oeffneKamera();
     vid.muted = true; vid.srcObject = st; await vid.play(); cam = true;
   } catch (e) { cam = false; vid.srcObject = null; }
-  K = { file, kennung, plan, lek: new Lektion(plan, durOf), cam, paused: false, pausedMs: 0, pauseAt: 0, startPerf: 0, startUTC: null, gang: [], lastSec: -1, lastFrameW: 0, ende: null };
+  K = { file, kennung, plan, lek: new Lektion(plan, durOf, { darf: bildDarf }), cam, paused: false, pausedMs: 0, pauseAt: 0, startPerf: 0, startUTC: null, gang: [], lastSec: -1, lastFrameW: 0, ende: null };
   coach = new Coach({ ...FREQ.normal, maxPerMin: plan.regeln?.korrekturen_pro_min_max ?? 3, lesson: true, cats: LESSON_CATS, gate: () => !!K && !K.paused && K.startPerf > 0 && K.lek.canCorrect(planT()) });
-  resetStats(); log = [];
+  resetStats(); log = []; bildWeg();
   document.body.classList.add('lek'); $('start').style.display = 'none'; $('report').style.display = 'none'; $('lpanel').hidden = false; $('lbar').hidden = false; $('panel').hidden = true; $('bar').hidden = true; $('lmbar').hidden = true;
   $('l-cam').textContent = cam ? 'Kamera: an' : 'Kamera: aus (nur Ton)'; $('l-cnt').textContent = 'Ansagen: 0';
   $('pause').disabled = true; $('weiter').disabled = true;
   // Countdown 5 s
   $('cd').hidden = false; for (let i = 5; i > 0; i--) { $('cd').textContent = i; await sleep(1000); } $('cd').hidden = true;
-  K.startPerf = performance.now() + 1000 * K.lek.lead; K.startUTC = new Date().toISOString(); // Plan-Uhr beginnt bei -0,3 s, damit F01 genau bei 0 zu hören ist
-  running = true; t0 = performance.now(); $('pause').disabled = false;
+  running = true; t0 = performance.now();
   last = null; banner = null; kamStart(); starteAufnahme(cam, kennung);
-  if (cam) ready.then(() => { if ((seg || hg) && running && K) loop(); });
+  const k = K, meins = () => running && K === k;
+  // Startprüfung: die Planuhr beginnt erst, wenn Pferd und Reiter erkannt sind. Kurztest zu Fuß und Lektion ohne Kamera beginnen sofort.
+  k.wartet = cam && !ohneSperre;
+  if (cam) {
+    const frist = setTimeout(() => { if (meins() && !BP) { bildAus('Erkennung nicht geladen'); k.wartet = false; } }, 60000);
+    ready.then(() => {
+      clearTimeout(frist); if (!meins()) return;
+      if (!seg && !hg) { bildAus('Erkennung nicht geladen'); k.wartet = false; return; }
+      if (!k.ohneBild) bildStart(ohneSperre); k.wartet = false;
+      loop().catch(e => { if (meins()) bildAus('Erkennung ausgefallen (' + (e.message || e) + ')'); });
+    });
+  } else { k.ohneBild = 'keine Kamera'; hinweis('Keine Kamera: Lektion läuft nur mit Ton', 10000); bildAnzeige(); }
   K.timer = setInterval(lessonTick, 50);
-  saveDraft(); K.saveTimer = setInterval(saveDraft, 30000);
   lessonTick();
 }
+function lessonBegin() {
+  K.startPerf = performance.now() + 1000 * K.lek.lead; K.startUTC = new Date().toISOString(); // Plan-Uhr beginnt bei -0,3 s, damit F01 genau bei 0 zu hören ist
+  $('pause').disabled = false; saveDraft(); K.saveTimer = setInterval(saveDraft, 30000);
+}
+// Automatische Pause ohne Bild (ohne F15a/F15b); geht in lessonTick von selbst weiter
+function bildPause() {
+  if (!K.startPerf || K.paused) return;
+  const t = planT(); K.paused = true; K.pauseArt = 'bild'; K.pauseAt = performance.now(); K.lek.pauseStart(t, new Date().toISOString(), 'bild'); saveDraft();
+}
+function pauseEnde() { K.pausedMs += performance.now() - K.pauseAt; K.paused = false; K.resuming = false; K.lek.pauseEnd(planT(), new Date().toISOString()); }
 function lessonTick() {
-  if (!K || !K.startPerf || !running) return;
+  if (!K || !running) return;
+  if (!K.startPerf && !K.wartet && bildOk()) lessonBegin();
+  if (!K.startPerf) { showLesson(0); $('l-phase').textContent = BP ? 'Warte auf Pferd und Reiter' : 'Erkennung lädt …'; return; }
+  if (K.paused && K.pauseArt === 'bild' && bildOk()) pauseEnde();
   const t = planT();
   if (!K.paused) {
     const e = K.lek.tick(t);
@@ -514,7 +600,7 @@ function lessonTick() {
 }
 function showLesson(t) {
   const i = K.lek.info(t);
-  $('l-phase').textContent = K.paused ? 'PAUSE' + (K.resuming ? ' · weiter in 3 s' : '') : i.phase;
+  $('l-phase').textContent = K.paused ? (K.pauseArt === 'bild' ? 'Lektion pausiert' : 'PAUSE') + (K.resuming ? ' · weiter in 3 s' : '') : i.phase;
   $('l-gang').textContent = i.gang + (i.hand ? ' · Hand ' + i.hand : '');
   $('l-rest').textContent = 'Rest ' + mmss(i.rest) + ' (Stunde ' + mmss(i.total) + ')';
   $('l-next').textContent = i.next ? 'Nächste in ' + mmss(i.next.in) + ': ' + i.next.text : 'Nächste: –';
@@ -530,8 +616,9 @@ function lessonCorrection(msg) {
   noteLesson(K.lek.log[K.lek.log.length - 1]);
 }
 function pauseLesson() {
-  if (!K || !K.startPerf || K.paused) return;
-  const t = planT(); K.paused = true; K.pauseAt = performance.now();
+  if (!K || !K.startPerf || (K.paused && K.pauseArt !== 'bild')) return;
+  const t = planT(); if (K.paused) K.lek.pauseEnd(t, new Date().toISOString()); else K.pauseAt = performance.now();
+  K.paused = true; K.pauseArt = 'hand'; BP?.handPause(true, bildZeit()); bildAnzeige(); // von Hand: nur "Weiter" setzt fort
   stopSound(); K.lek.pauseStart(t, new Date().toISOString());
   let d = playBuf(KZ.F15a); if (d === null) { tts(K.plan.sprechtexte.F15a); d = 1; }
   noteLesson(K.lek.add(t, 'F15a', 'pause', d));
@@ -542,13 +629,13 @@ function resumeLesson() {
   K.resuming = true; $('weiter').disabled = true;
   const t = planT(); let d = playBuf(KZ.F15b); if (d === null) { tts(K.plan.sprechtexte.F15b); d = 2; }
   noteLesson(K.lek.add(t, 'F15b', 'pause', d));
-  setTimeout(() => { if (!K || !running) return; K.pausedMs += performance.now() - K.pauseAt; K.paused = false; K.resuming = false; K.lek.pauseEnd(planT(), new Date().toISOString()); $('pause').disabled = false; }, Math.max(3, d + 0.5) * 1000);
+  setTimeout(() => { if (!K || !running) return; pauseEnde(); BP?.handPause(false, bildZeit()); $('pause').disabled = false; }, Math.max(3, d + 0.5) * 1000);
 }
 function endLesson() { if (!K || !running) return; if (!confirm('Stunde wirklich beenden?')) return; K.ende = 'beendet'; stopSession(); }
 function lessonData() {
   const p = K.plan, t = K.endPT ?? planT(), ok = K.gang.filter(g => g[1] && g[2]), hit = ok.filter(g => g[1] === g[2]).length;
   const an = K.lek.log.filter(e => e.kind !== 'pause').map(e => e.s).sort((a, b) => a - b); let mx = 0; for (let i = 0; i < an.length; i++) { let n = 0; for (let j = i; j < an.length && an[j] < an[i] + 60; j++) n++; mx = Math.max(mx, n); }
-  return { kennung: K.kennung, plan: p.name, plan_datei: K.file, plan_stand: p.stand, version: VERSION, start_utc: K.startUTC, ende: K.ende || 'läuft', plan_zeit_s: Math.round(Math.max(0, t)), kamera: K.cam,
+  return { kennung: K.kennung, plan: p.name, plan_datei: K.file, plan_stand: p.stand, version: VERSION, start_utc: K.startUTC, ende: K.ende || 'läuft', plan_zeit_s: Math.round(Math.max(0, t)), kamera: K.cam, ...(K.ohneBild ? { ohne_bilderkennung: K.ohneBild } : {}),
     segmente: p.segmente.map(s => ({ id: s.id, start_s: s.start_s, ende_s: s.ende_s, gang: s.gang, hand: s.hand, phase: s.phase })),
     ansagen: K.lek.log.map(e => ({ s: +e.s.toFixed(1), code: e.code, art: e.kind, text: e.text, dauer_s: +e.dur.toFixed(2) })),
     max_ansagen_60s: mx, pausen: K.lek.pausen,
@@ -559,7 +646,7 @@ function saveDraft() { if (!K || !K.startPerf) return; store('rc_lek_last', { ve
 function lessonRows() {
   const L = lessonData(), n = k => L.ansagen.filter(a => a.art === k).length;
   return [['Modus', L.plan], ['Start (UTC)', (L.start_utc || '').slice(0, 19).replace('T', ' ')],
-    ['Ende', L.ende === 'fertig' ? 'Plan vollständig' : 'beendet bei ' + mmss(L.plan_zeit_s)], ['Pausen', L.pausen.length],
+    ['Ende', L.ende === 'fertig' ? 'Plan vollständig' : 'beendet bei ' + mmss(L.plan_zeit_s)], ['Pausen von Hand', L.pausen.filter(p => p.art !== 'bild').length],
     ['Ansagen fest · Hilfe · Lob · Korrektur', n('fest') + ' · ' + n('hilfe') + ' · ' + n('lob') + ' · ' + n('korrektur')], ['Größte Zahl Ansagen in 60 s', L.max_ansagen_60s],
     ['Gang passt zum Plan', L.gang_passt_prozent === null ? '–' : L.gang_passt_prozent + ' % (von ' + L.gang_erkannt_s + ' s)'], ['Kamera', L.kamera ? 'an' : 'aus']];
 }
@@ -567,7 +654,7 @@ function lessonHtml() {
   const L = lessonData();
   return '<h3>Plan (Abschnitte)</h3><table>' + L.segmente.map(s => `<tr><td>${s.id} · ${s.phase} · ${s.gang} (${s.hand})</td><td>${mmss(s.start_s)}–${mmss(s.ende_s)}</td></tr>`).join('') + '</table>' +
     '<h3>Alle Ansagen</h3><table>' + L.ansagen.map(a => `<tr><td>${a.code || ''} · ${a.text} <small>(${a.art})</small></td><td>${mmss(a.s)}</td></tr>`).join('') + '</table>' +
-    (L.pausen.length ? '<h3>Pausen</h3><table>' + L.pausen.map(p => `<tr><td>bei ${mmss(p.t)}</td><td>${(p.von || '').slice(11, 19)}–${(p.bis || '').slice(11, 19)} UTC</td></tr>`).join('') + '</table>' : '');
+    (L.pausen.length ? '<h3>Pausen</h3><table>' + L.pausen.map(p => `<tr><td>bei ${mmss(p.t)}${p.art === 'bild' ? ' (kein Bild)' : ''}</td><td>${(p.von || '').slice(11, 19)}–${(p.bis || '').slice(11, 19)} UTC</td></tr>`).join('') + '</table>' : '');
 }
 function downloadReport() {
   let d = lastData; if (!d) try { d = JSON.parse(localStorage.getItem('rc_lek_last') || localStorage.getItem('rc_u_last') || 'null'); } catch { }
@@ -588,7 +675,7 @@ $('freq').onchange = () => Object.assign(coach.opt, FREQ[$('freq').value]);
 $('test').onclick = () => { unlock(); speak('Hand vor, Nase raus.'); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) { if (K && running) saveDraft(); rec?.anhalten(); return; } if (actx) actx.resume(); rec?.fortsetzen(); if (running) navigator.wakeLock?.request('screen').then(w => wake = w).catch(() => { }); });
 $('go-lek').onclick = () => { unlock(true); btStart(); startLesson(lektion().datei, lektion().id).catch(e => { btStop(); status('Fehler: ' + e.message); }); };
-$('go-kurz').onclick = () => { unlock(true); btStart(); startLesson('lektion_kurz.json', 'lektion1-kurz').catch(e => { btStop(); status('Fehler: ' + e.message); }); };
+$('go-kurz').onclick = () => { unlock(true); btStart(); startLesson('lektion_kurz.json', 'lektion1-kurz', true).catch(e => { btStop(); status('Fehler: ' + e.message); }); };
 $('pause').onclick = pauseLesson; $('weiter').onclick = resumeLesson; $('ende').onclick = endLesson; $('dl').onclick = downloadReport;
 $('copy').onclick = () => navigator.clipboard?.writeText($('rep').innerText).catch(() => { });
 $('again').onclick = () => { K = null; lastData = null; $('report').style.display = 'none'; $('start').style.display = 'grid'; status('Bereit.'); zeigeFunde(); };
@@ -604,4 +691,4 @@ function zeigeLektionen() {
 zeigeLektionen();
 fetch('./lektionen.json', { cache: 'no-cache' }).then(r => r.json()).then(l => { if (Array.isArray(l) && l.length) { LEKTIONEN = l; zeigeLektionen(); } }).catch(() => { });
 zeigeFunde();
-window.__state = () => ({ kam: kam && kamBericht(), auf: rec?.info(), hg: !!hg, running, bt: !!btOsc, t: planT(), lek: K?.lek?.log, log, frames: stats?.frames, horse: stats?.horse, fps: $('fps').textContent, gait: last?.gait, ang: last?.m?.ang });
+window.__state = () => ({ bild: BP && { z: BP.zustand, ampel: BP.ampel(), text: BP.text(), ...bildBericht() }, paused: !!K?.paused, hin: $('bildhinweis').hidden ? null : $('bildhinweis').innerText, kam: kam && kamBericht(), auf: rec?.info(), hg: !!hg, running, bt: !!btOsc, t: planT(), lek: K?.lek?.log, log, frames: stats?.frames, horse: stats?.horse, fps: $('fps').textContent, gait: last?.gait, ang: last?.m?.ang });

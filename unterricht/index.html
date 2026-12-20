@@ -86,13 +86,20 @@ input[type=file]{display:none}
 .dlg .box{background:#222;border:1px solid #555;border-radius:12px;padding:16px;max-width:480px;width:100%;max-height:100%;overflow:auto}
 .rb-b,.rb-e{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 #rec-box:not(:empty){border:1px solid #444;border-radius:10px;padding:4px 12px;margin:8px 0}
-#hinweis{position:absolute;left:50%;top:45%;transform:translate(-50%,-50%);max-width:70%;padding:10px 16px;border-radius:10px;background:#b8322ae6;font-size:18px;font-weight:700;text-align:center;z-index:2}
+#hinweis{position:absolute;left:50%;top:66%;transform:translate(-50%,-50%);max-width:70%;padding:10px 16px;border-radius:10px;background:#b8322ae6;font-size:18px;font-weight:700;text-align:center;z-index:2}
 #hinweis,#rec-an{pointer-events:none}
 #rec-an{position:absolute;left:calc(env(safe-area-inset-left) + 8px);top:60%;padding:2px 8px;border-radius:8px;background:#000a;color:#ff9a8f;font-size:13px;font-weight:700;z-index:2}
+#ampel{position:absolute;left:calc(env(safe-area-inset-left) + 8px);top:calc(60% - 34px);padding:2px 8px;border-radius:8px;background:#000a;font-size:13px;font-weight:700;z-index:2;pointer-events:none}
+#ampel::before{content:"";display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;background:#888}
+#ampel.gruen::before{background:#3ce07a}#ampel.gelb::before{background:#f2c33d}#ampel.rot::before{background:#e2453b}
+#bildhinweis{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);width:max-content;max-width:76%;padding:12px 22px;border-radius:12px;background:#b8322af2;text-align:center;z-index:2;pointer-events:none}
+#bh-t{font-size:clamp(26px,6vw,46px);line-height:1.1;font-weight:800}#bh-u{font-size:16px;font-weight:600}#bh-u:empty{display:none}
+#ampel[hidden],#bildhinweis[hidden]{display:none}
 /* v2.0.1: Querformat (Handy in der Zirkelmitte): Bild frei, Info oben links als eine Zeile, Ansage unten mittig, Tasten schmal rechts */
 html,body{height:100dvh}
 #stage{height:100dvh}
 @media (orientation:landscape){
+  #bildhinweis{top:26%}
   #start{overflow:auto;place-items:start center;padding:calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 12px) calc(env(safe-area-inset-left) + 16px)}
   #start h1{font-size:24px;margin-bottom:6px}
   #start .card{max-width:900px;width:100%;display:grid;grid-template-columns:1fr 1fr;gap:0 20px;align-items:start}
@@ -150,6 +157,8 @@ html,body{height:100dvh}
   <div id="cd" hidden>5</div>
   <div id="banner"></div>
   <div id="hinweis" role="status" hidden></div>
+  <div id="bildhinweis" role="status" hidden><div id="bh-t"></div><div id="bh-u"></div></div>
+  <div id="ampel" hidden></div>
   <div id="rec-an" hidden>● Aufnahme</div>
   <div id="lbar" hidden>
     <button id="pause" class="main">Pause</button>
@@ -228,6 +237,6 @@ html,body{height:100dvh}
   </div>
 </div>
 
-<script type="module" src="app.js?v=2.0.8"></script>
+<script type="module" src="app.js?v=2.0.9"></script>
 </body>
 </html>
