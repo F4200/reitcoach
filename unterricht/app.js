@@ -1,5 +1,5 @@
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.mjs';
-import { Coach, S, RULES, Lektion, Bildpruefung } from './core.js?v=2.0.9';
+import { Coach, S, RULES, Lektion, Bildpruefung } from './core.js?v=2.0.10';
 import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern } from './aufnahme.js';
 
 const $ = id => document.getElementById(id);
@@ -15,7 +15,7 @@ $('mw').checked = !!OPT.mw; $('rec').checked = !!OPT.rec; $('kz').value = OPT.re
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
 let seg, pose;
-const VERSION = 'v2.0.9-test';
+const VERSION = 'v2.0.10-test';
 let backend = 'CPU';
 const ladeHaupt = async () => {
   const opt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
@@ -549,7 +549,9 @@ async function startLesson(file, kennung, ohneSperre = false) {
     vid.muted = true; vid.srcObject = st; await vid.play(); cam = true;
   } catch (e) { cam = false; vid.srcObject = null; }
   K = { file, kennung, plan, lek: new Lektion(plan, durOf, { darf: bildDarf }), cam, paused: false, pausedMs: 0, pauseAt: 0, startPerf: 0, startUTC: null, gang: [], lastSec: -1, lastFrameW: 0, ende: null };
-  coach = new Coach({ ...FREQ.normal, maxPerMin: plan.regeln?.korrekturen_pro_min_max ?? 3, lesson: true, cats: LESSON_CATS, gate: () => !!K && !K.paused && K.startPerf > 0 && K.lek.canCorrect(planT()) });
+  K.phasen = phasenAus(K.lek); K.wSek = -1;
+  coach = new Coach({ ...FREQ.normal, maxPerMin: plan.regeln?.korrekturen_pro_min_max ?? 3, freiMaxPerMin: plan.regeln?.frei_max_pro_min ?? 5, lesson: true, cats: LESSON_CATS,
+    frei: () => !!K && K.startPerf > 0 && K.lek.frei(planT()), gate: (art = 'korrektur') => !!K && !K.paused && K.startPerf > 0 && K.lek.canCorrect(planT(), 2.5, art) });
   resetStats(); log = []; bildWeg();
   document.body.classList.add('lek'); $('start').style.display = 'none'; $('report').style.display = 'none'; $('lpanel').hidden = false; $('lbar').hidden = false; $('panel').hidden = true; $('bar').hidden = true; $('lmbar').hidden = true;
   $('l-cam').textContent = cam ? 'Kamera: an' : 'Kamera: aus (nur Ton)'; $('l-cnt').textContent = 'Ansagen: 0';
@@ -589,6 +591,7 @@ function lessonTick() {
   if (!K.startPerf) { showLesson(0); $('l-phase').textContent = BP ? 'Warte auf Pferd und Reiter' : 'Erkennung lädt …'; return; }
   if (K.paused && K.pauseArt === 'bild' && bildOk()) pauseEnde();
   const t = planT();
+  if (K.phasen) { const w = Math.floor((performance.now() - t0) / 1000); if (w > K.wSek) { K.wSek = w; const p = phaseAt(t); if (p) { p.zeit_s++; if (BP?.paar) p.paar_s++; if (K.paused) p.pause_s++; } } }
   if (!K.paused) {
     const e = K.lek.tick(t);
     if (e) { if (playBuf(KZ[e.code]) === null) tts(e.text); noteLesson(e); }
@@ -607,11 +610,12 @@ function showLesson(t) {
   $('l-erk').textContent = 'Erkannter Gang: ' + (K.cam ? (last?.gait || 'unsicher') : 'ohne Kamera');
   if (!K.paused) showBanner();
 }
-// Korrektur aus der Kamera: nur, wenn der Plan sie gerade zulässt
+// Korrektur (und im Abschnitt "frei" auch Lob) aus der Kamera: nur, wenn der Plan sie gerade zulässt
 function lessonCorrection(msg) {
-  if (!K.startPerf || K.paused || msg[1] !== 'c') return;
-  const n = sIdx[msg[0]], d = bufs[n]?.duration ?? 0.9 + msg[0].length * 0.07, t = planT();
-  if (!K.lek.offer(t, msg[0], d, n || 'TTS')) return; // TTS = keine Tondatei, Sprachausgabe des Handys
+  if (!K.startPerf || K.paused) return;
+  const t = planT(), art = msg[1] === 'c' ? 'korrektur' : msg[1] === 'p' && K.lek.frei(t) ? 'lob' : null; if (!art) return;
+  const n = sIdx[msg[0]], d = bufs[n]?.duration ?? 0.9 + msg[0].length * 0.07;
+  if (!K.lek.offer(t, msg[0], d, n || 'TTS', art)) return; // TTS = keine Tondatei, Sprachausgabe des Handys
   if (playBuf(n) === null) tts(msg[0]);
   noteLesson(K.lek.log[K.lek.log.length - 1]);
 }
@@ -636,13 +640,39 @@ function lessonData() {
   const p = K.plan, t = K.endPT ?? planT(), ok = K.gang.filter(g => g[1] && g[2]), hit = ok.filter(g => g[1] === g[2]).length;
   const an = K.lek.log.filter(e => e.kind !== 'pause').map(e => e.s).sort((a, b) => a - b); let mx = 0; for (let i = 0; i < an.length; i++) { let n = 0; for (let j = i; j < an.length && an[j] < an[i] + 60; j++) n++; mx = Math.max(mx, n); }
   return { kennung: K.kennung, plan: p.name, plan_datei: K.file, plan_stand: p.stand, version: VERSION, start_utc: K.startUTC, ende: K.ende || 'läuft', plan_zeit_s: Math.round(Math.max(0, t)), kamera: K.cam, ...(K.ohneBild ? { ohne_bilderkennung: K.ohneBild } : {}),
-    segmente: p.segmente.map(s => ({ id: s.id, start_s: s.start_s, ende_s: s.ende_s, gang: s.gang, hand: s.hand, phase: s.phase })),
-    ansagen: K.lek.log.map(e => ({ s: +e.s.toFixed(1), code: e.code, art: e.kind, text: e.text, dauer_s: +e.dur.toFixed(2) })),
+    segmente: p.segmente.map(s => ({ id: s.id, start_s: s.start_s, ende_s: s.ende_s, gang: s.gang, hand: s.hand, phase: s.phase, ...(K.phasen ? { teil: s.typ === 'frei' ? 'frei' : 'coach' } : {}) })),
+    ansagen: K.lek.log.map(e => ({ s: +e.s.toFixed(1), code: e.code, art: e.kind, text: e.text, dauer_s: +e.dur.toFixed(2), ...(K.phasen ? { teil: K.lek.teil(Math.min(e.t + 0.5, K.lek.end - 0.01)) } : {}), ...(e.quelle ? { quelle: e.quelle } : {}) })),
+    ...(K.phasen ? { phasen: phasenBericht() } : {}),
     max_ansagen_60s: mx, pausen: K.lek.pausen,
     gang_je_s_felder: ['s', 'plan', 'erkannt'], gang_je_s: K.gang,
     gang_passt_prozent: ok.length ? Math.round(100 * hit / ok.length) : null, gang_erkannt_s: ok.length };
 }
 function saveDraft() { if (!K || !K.startPerf) return; store('rc_lek_last', { version: VERSION, summary: null, ansagen: log, lektion: lessonData(), ...mwData(), ...zusatz(), fertig: false, sent: false, gespeichert_utc: new Date().toISOString() }); }
+// ---------- Phasen frei/coach (nur Pläne mit Abschnitten vom Typ "frei", z. B. Lektion 3) ----------
+// Aufeinanderfolgende Abschnitte mit gleichem Teil bilden eine Phase. Zeit mit Paar im Bild zählt in Echtzeit (auch während Pausen).
+function phasenAus(lek) {
+  if (!lek.segs.some(s => s.typ === 'frei')) return null;
+  const P = []; for (const s of lek.segs) { const teil = s.typ === 'frei' ? 'frei' : 'coach', l = P[P.length - 1]; if (l && l.teil === teil && l.bis_s === s.start_s) l.bis_s = s.ende_s; else P.push({ nr: P.length + 1, teil, von_s: s.start_s, bis_s: s.ende_s, zeit_s: 0, paar_s: 0, pause_s: 0 }); }
+  return P;
+}
+const phaseAt = t => K.phasen?.find(p => t >= p.von_s && t < p.bis_s) || (t >= K.lek.end ? K.phasen?.[K.phasen.length - 1] : K.phasen?.[0]);
+function phasenBericht() {
+  return K.phasen.map(p => {
+    const an = K.lek.log.filter(e => e.kind !== 'pause' && e.s >= p.von_s && e.s < p.bis_s), n = k => an.filter(e => e.kind === k).length;
+    const ts = an.map(e => e.s).sort((a, b) => a - b); let mx = 0; for (let i = 0; i < ts.length; i++) { let c = 0; for (let j = i; j < ts.length && ts[j] < ts[i] + 60; j++) c++; mx = Math.max(mx, c); }
+    const gs = K.gang.filter(g => g[0] >= p.von_s && g[0] < p.bis_s), gang = {}; for (const g of gs) { const k = g[2] || 'unsicher'; gang[k] = (gang[k] || 0) + 1; }
+    const ok = gs.filter(g => g[2] && g[1] && g[1] !== 'frei');
+    return { nr: p.nr, teil: p.teil, von_s: p.von_s, bis_s: p.bis_s, ansagen: an.length, feste: n('fest'), hilfen: n('hilfe'), korrekturen: n('korrektur'), lob: n('lob'), max_ansagen_60s: mx,
+      gang_s: gang, gang_passt_prozent: p.teil === 'coach' && ok.length ? Math.round(100 * ok.filter(g => g[1] === g[2]).length / ok.length) : null,
+      zeit_s: p.zeit_s, paar_s: p.paar_s, paar_prozent: p.zeit_s ? Math.round(100 * p.paar_s / p.zeit_s) : null, pause_s: p.pause_s };
+  });
+}
+function phasenHtml(L) {
+  if (!L.phasen) return '';
+  const g = x => Object.entries(x).map(([k, v]) => k + ' ' + mmss(v)).join(', ') || '–';
+  return '<h3>Phasen (frei / Coach)</h3><table><tr><td>Phase</td><td>Korrekturen · Lob · Hilfen · fest · max/60 s</td><td>Gang (erkannt)</td><td>Paar im Bild</td></tr>' +
+    L.phasen.map(p => `<tr><td>${p.nr}. ${p.teil === 'frei' ? 'frei' : 'Coach'} ${mmss(p.von_s)}–${mmss(p.bis_s)}</td><td>${p.korrekturen} · ${p.lob} · ${p.hilfen} · ${p.feste} · ${p.max_ansagen_60s}</td><td>${g(p.gang_s)}${p.gang_passt_prozent === null ? '' : ' (passt ' + p.gang_passt_prozent + ' %)'}</td><td>${p.paar_prozent === null ? '–' : p.paar_prozent + ' % von ' + mmss(p.zeit_s)}</td></tr>`).join('') + '</table>';
+}
 function lessonRows() {
   const L = lessonData(), n = k => L.ansagen.filter(a => a.art === k).length;
   return [['Modus', L.plan], ['Start (UTC)', (L.start_utc || '').slice(0, 19).replace('T', ' ')],
@@ -652,8 +682,8 @@ function lessonRows() {
 }
 function lessonHtml() {
   const L = lessonData();
-  return '<h3>Plan (Abschnitte)</h3><table>' + L.segmente.map(s => `<tr><td>${s.id} · ${s.phase} · ${s.gang} (${s.hand})</td><td>${mmss(s.start_s)}–${mmss(s.ende_s)}</td></tr>`).join('') + '</table>' +
-    '<h3>Alle Ansagen</h3><table>' + L.ansagen.map(a => `<tr><td>${a.code || ''} · ${a.text} <small>(${a.art})</small></td><td>${mmss(a.s)}</td></tr>`).join('') + '</table>' +
+  return phasenHtml(L) + '<h3>Plan (Abschnitte)</h3><table>' + L.segmente.map(s => `<tr><td>${s.id} · ${s.phase} · ${s.gang} (${s.hand})${s.teil ? ' · ' + s.teil : ''}</td><td>${mmss(s.start_s)}–${mmss(s.ende_s)}</td></tr>`).join('') + '</table>' +
+    '<h3>Alle Ansagen</h3><table>' + L.ansagen.map(a => `<tr><td>${a.code || ''} · ${a.text} <small>(${a.art}${a.teil ? ', ' + a.teil : ''})</small></td><td>${mmss(a.s)}</td></tr>`).join('') + '</table>' +
     (L.pausen.length ? '<h3>Pausen</h3><table>' + L.pausen.map(p => `<tr><td>bei ${mmss(p.t)}${p.art === 'bild' ? ' (kein Bild)' : ''}</td><td>${(p.von || '').slice(11, 19)}–${(p.bis || '').slice(11, 19)} UTC</td></tr>`).join('') + '</table>' : '');
 }
 function downloadReport() {

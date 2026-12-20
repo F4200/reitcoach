@@ -278,10 +278,11 @@ export class Coach {
     const warm = t - this.t0 < 5;
     // Obergrenze je Minute: gilt für alle Ansagen außer Gangartwechsel
     this.said = (this.said || []).filter(x => x > t - 60);
-    const capped = this.said.length >= (o.maxPerMin ?? 5);
+    // Unterricht, Abschnitt "frei" (o.frei() = true): Korrekturen aller Bereiche und Lob wie im freien Reiten, keine Gang-/Tempo-Ansagen
+    const L = !!o.lesson, F = L && !!o.frei?.();
+    const capped = this.said.length >= (F ? (o.freiMaxPerMin ?? 5) : (o.maxPerMin ?? 5));
     const stable = this.gait; // schon geglättet: nur bestätigte Wechsel werden angesagt
     // Unterrichtsmodus (o.lesson): nur Korrekturen aus o.cats, nur wenn o.gate() es erlaubt; Gang wird weiter erkannt, aber nicht angesagt
-    const L = !!o.lesson;
     if (stable && stable === this.gaitRaw && stable !== this.prevGait && t - this.lastAny > 3 && t - (this.last.gait ?? -99) > 10) { this.last.gait = t; const first = this.prevGait === null; this.prevGait = stable; if (!first && !L) { const prev = this._lastG; msg = [prev && RANK[stable] < RANK[prev] && stable !== 'Halt' ? pick(DOWN_SAY) : pick(GAIT_SAY[stable]), 'info']; } this._lastG = stable; if (stable === 'Schritt' || stable === 'Halt') { this.walkSince = t; this.walkSaid = false; this.lastWalk = t; } }
     if (!msg && !L && this.gw && TEMPO[this.gait] && this.gaitRaw === this.gait && t - this.lastGaitCalc < 0.01) {
       const g = this.gait, f = this.gw.asp_f; this.baseG = this.baseG || {}; const B = (this.baseG[g] = (this.baseG[g] || []).concat([f]).slice(-40)); const bf = median(B);
@@ -303,9 +304,9 @@ export class Coach {
     this._fc = this._fc || {}; const seenCat = new Set(faults.map(f => f[3]));
     for (const cat of ['bein', 'oberkoerper']) this._fc[cat] = seenCat.has(cat) ? (this._fc[cat] || 0) + 1 : 0;
     faults = faults.filter(f => !['bein', 'oberkoerper'].includes(f[3]) || this._fc[f[3]] >= 12);
-    if (L && o.cats) faults = faults.filter(f => o.cats.includes(f[3]));
-    if (!msg && !L && !capped && t - this.lastAny > o.gapAny && t - this.lastPraise > o.gapPraise && m.ang !== null && m.ang > -9 && m.ang < 12 && faults.length <= 1 && !faults.some(f => ['kopf', 'zuegel', 'handruhe'].includes(f[3]))) { msg = [pick(PRAISE), 'p']; this.lastPraise = t; }
-    if (!msg && !capped && t - this.lastAny > o.gapAny && (!L || !o.gate || o.gate())) {
+    if (L && !F && o.cats) faults = faults.filter(f => o.cats.includes(f[3]));
+    if (!msg && (!L || (F && (!o.gate || o.gate('lob')))) && !capped && t - this.lastAny > o.gapAny && t - this.lastPraise > o.gapPraise && m.ang !== null && m.ang > -9 && m.ang < 12 && faults.length <= 1 && !faults.some(f => ['kopf', 'zuegel', 'handruhe'].includes(f[3]))) { msg = [pick(PRAISE), 'p']; this.lastPraise = t; }
+    if (!msg && !capped && t - this.lastAny > o.gapAny && (!L || !o.gate || o.gate('korrektur'))) {
       const slow = c2 => ['bein', 'oberkoerper'].includes(c2) ? (o.gapCatSlow ?? o.gapCat * 2) : (c2 === 'blick' ? Math.min(o.gapCat, 12) : o.gapCat);
       const due = faults.filter(f => t - (this.last[f[3]] ?? -99) > slow(f[3])).sort((a, b) => (this.last[a[3]] ?? -99) - (this.last[b[3]] ?? -99));
       if (due.length) { const [, , ph, cat] = due[0]; msg = [pick(ph), 'c']; this.last[cat] = t; }
@@ -397,7 +398,7 @@ export class Lektion {
     const R = plan.regeln || {};
     this.plan = plan; this.dur = dur;
     this.lead = o.lead ?? 0.3; this.gap = o.gap ?? 3; this.firstAfter = o.firstAfter ?? 8;
-    this.lock = R.sperre_nach_phasenansage_s ?? 6; this.maxMin = R.max_pro_min ?? 8; this.corrMax = R.korrekturen_pro_min_max ?? 3;
+    this.lock = R.sperre_nach_phasenansage_s ?? 6; this.maxMin = R.max_pro_min ?? 8; this.freiMax = R.frei_max_pro_min ?? 5; this.corrMax = R.korrekturen_pro_min_max ?? 3;
     this.fixed = [...plan.feste_ansagen].sort((a, b) => a.t_s - b.t_s); this.fi = 0;
     this.segs = [...plan.segmente].sort((a, b) => a.start_s - b.start_s);
     this.end = plan.dauer_s ?? this.segs[this.segs.length - 1].ende_s;
@@ -406,14 +407,17 @@ export class Lektion {
     this.darf = o.darf || null; this.gesperrt = { hilfe: 0, lob: 0 }; this._gz = null; // darf(art) -> false: Hilfe wartet auf das Paar, Lob fällt aus
   }
   segAt(t) { return this.segs.find(s => t >= s.start_s && t < s.ende_s) || null; }
+  // Abschnitt vom Typ "frei": keine Hilfen aus dem Plan, nur Kamera-Korrekturen und Lob, eigene Obergrenze
+  frei(t) { return this.segAt(t)?.typ === 'frei'; }
+  teil(t) { const s = this.segAt(t); return s ? (s.typ === 'frei' ? 'frei' : 'coach') : null; }
   nextFixed() { return this.fixed[this.fi] || null; }
   text(code) { return this.plan.sprechtexte?.[code] || code; }
   // Obergrenze: kein 60-s-Fenster mit mehr als maxMin Ansagen (gespielte + geplante feste + neue)
   capOk(t) {
     const pts = this.log.filter(e => e.kind !== 'pause' && e.t > t - 60).map(e => e.t);
     pts.push(t); for (let i = this.fi; i < this.fixed.length && this.fixed[i].t_s - this.lead < t + 60; i++) pts.push(this.fixed[i].t_s - this.lead);
-    pts.sort((a, b) => a - b);
-    for (let i = 0; i < pts.length; i++) { let n = 0; for (let j = i; j < pts.length && pts[j] < pts[i] + 60; j++) n++; if (n > this.maxMin) return false; }
+    pts.sort((a, b) => a - b); const max = this.frei(t) ? this.freiMax : this.maxMin;
+    for (let i = 0; i < pts.length; i++) { let n = 0; for (let j = i; j < pts.length && pts[j] < pts[i] + 60; j++) n++; if (n > max) return false; }
     return true;
   }
   // darf jetzt eine Ansage der Länge d kommen (Hilfe, Lob, Korrektur)?
@@ -421,9 +425,9 @@ export class Lektion {
     if (t < this.busyUntil + this.gap) return false;                                   // Abstand zur vorigen
     const nf = this.nextFixed(); if (nf && nf.t_s - this.lead - (t + d) < this.gap) return false; // Abstand zur nächsten festen
     if (t + d > this.end) return false;
-    if (kind === 'korrektur') {
+    if (kind === 'korrektur' || (kind === 'lob' && this.frei(t))) {
       if (t < this.lastFixedEnd + this.lock) return false;
-      if (this.log.filter(e => e.kind === 'korrektur' && e.t > t - 60).length >= this.corrMax) return false;
+      if (!this.frei(t) && this.log.filter(e => e.kind === 'korrektur' && e.t > t - 60).length >= this.corrMax) return false;
     }
     return this.capOk(t);
   }
@@ -447,8 +451,9 @@ export class Lektion {
     return this.add(t, code, lob ? 'lob' : 'hilfe', d);
   }
   // Korrektur aus der Kamera anbieten: true = darf gespielt werden (wird dann eingetragen)
-  offer(t, text, d, code = null) { if (!this.canPlay(t, d, 'korrektur')) return false; this.add(t, code, 'korrektur', d, text); return true; }
-  canCorrect(t, d = 2.5) { return this.canPlay(t, d, 'korrektur'); }
+  // kind 'lob' nur im Abschnitt "frei" (Lob aus der Kamera)
+  offer(t, text, d, code = null, kind = 'korrektur') { if (kind === 'lob' && !this.frei(t)) return false; if (!this.canPlay(t, d, kind)) return false; this.add(t, code, kind, d, text).quelle = 'kamera'; return true; }
+  canCorrect(t, d = 2.5, kind = 'korrektur') { return (kind !== 'lob' || this.frei(t)) && this.canPlay(t, d, kind); }
   pauseStart(t, wall, art = 'hand') { this.pausen.push({ t: +t.toFixed(1), von: wall, bis: null, art }); }
   pauseEnd(t, wall) { const p = this.pausen[this.pausen.length - 1]; if (p && !p.bis) p.bis = wall; this.busyUntil = Math.max(this.busyUntil, t); }
   done(t) { return t >= this.end; }
