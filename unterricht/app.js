@@ -1,6 +1,6 @@
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.mjs';
-import { Coach, S, RULES, Lektion, Bildpruefung, BILD } from './core.js?v=2.0.11';
-import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern } from './aufnahme.js?v=2.0.11';
+import { Coach, S, RULES, Lektion, Bildpruefung, BILD } from './core.js?v=2.0.12';
+import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern } from './aufnahme.js?v=2.0.12';
 
 const $ = id => document.getElementById(id);
 const vid = $('vid'), ov = $('ov'), ctx = ov.getContext('2d');
@@ -15,7 +15,7 @@ $('mw').checked = !!OPT.mw; $('rec').checked = !!OPT.rec; $('kz').value = OPT.re
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
 let seg, pose;
-const VERSION = 'v2.0.11-test';
+const VERSION = 'v2.0.12-test';
 let backend = 'CPU';
 const ladeHaupt = async () => {
   const opt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
@@ -154,35 +154,70 @@ function say(text) {
 // ---------- Ablauf ----------
 const FREQ = { ruhig: { gapAny: 12, gapCat: 30, gapPraise: 24, maxPerMin: 3, gapCatSlow: 60 }, normal: { gapAny: 8, gapCat: 20, gapPraise: 16, maxPerMin: 5, gapCatSlow: 40 }, viel: { gapAny: 6, gapCat: 14, gapPraise: 10, maxPerMin: 8, gapCatSlow: 30 } };
 let coach = new Coach(FREQ.normal), running = false, t0 = 0, last = null, banner = null, log = [], stats, wake = null, echtzeit = false;
-function resetStats() { optSpeichern(); mwOn = $('mw').checked; mw = []; mwT = []; learn = { samples: [], marks: [] }; lastSampleT = -9; stats = { frames: 0, horse: 0, ang: [], gait: {}, msgs: [], start: Date.now(), fault: {}, seen: {}, work: 0, maxWork: 0, lastT: null, walks: 0, prevG: null }; }
+function resetStats() { optSpeichern(); mwOn = haken.messwerte; $('fps').textContent = '–'; mw = []; mwT = []; mwA = null; learn = { samples: [], marks: [] }; lastSampleT = -9; stats = { frames: 0, horse: 0, ang: [], gait: {}, msgs: [], start: Date.now(), fault: {}, seen: {}, work: 0, maxWork: 0, lastT: null, walks: 0, prevG: null }; }
 
 // ---------- Kamera und Mikro öffnen ----------
 const KAMERA = { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } };
-const gum = c => navigator.mediaDevices.getUserMedia(c);
+// Alle geöffneten Kamera-/Mikro-Spuren werden gemerkt: beim Stopp und vor jedem Start wird alles freigegeben, was noch läuft
+const SPUREN = new Set();
+const gum = async c => { const st = await navigator.mediaDevices.getUserMedia(c); st.getTracks().forEach(t => SPUREN.add(t)); return st; };
+const offeneSpuren = () => [...SPUREN].filter(t => t.readyState === 'live');
+function alleSpurenZu() { const n = offeneSpuren().length; for (const t of SPUREN) try { t.stop(); } catch { } SPUREN.clear(); return n; }
 const tonArt = t => { try { if (navigator.audioSession) navigator.audioSession.type = t; } catch { } };
-let mikro = null, mikroFehler = null;
+let mikro = null, mikroFehler = null, kamLog = [];
 // Möglichst das Mikro im Handy nehmen, nicht das im Bluetooth-Kopfhörer
 async function handyMikro(ton) {
   const intern = /iphone|ipad|eingebaut|integriert|built-?in|internal/i, alt = ton.getAudioTracks()[0];
   if (!alt || intern.test(alt.label)) return ton;
   try { const d = (await navigator.mediaDevices.enumerateDevices()).find(d => d.kind === 'audioinput' && intern.test(d.label)); if (!d) return ton; const neu = await gum({ audio: { ...MIKRO, deviceId: { exact: d.deviceId } } }); alt.stop(); return neu; } catch { return ton; }
 }
-// Liefert nur das Kamerabild; das Mikro wird nur bei "Aufnahme an" geöffnet und liegt in "mikro"
-async function oeffneKamera() {
-  mikro = null; mikroFehler = null;
-  if (!$('rec').checked) return gum({ video: KAMERA, audio: false });
+// v2.0.12: Die Haken schalten nur das Mitschreiben. Die Kamera wird IMMER zuerst allein geöffnet (wie ohne Haken),
+// das Mikro nur bei "Video" und nur, wenn die Kamera läuft. Beendet das Mikro die Kamera (iPhone), hat die Kamera Vorrang.
+const kamEintrag = (schritt, ok, e) => kamLog.push({ ms: Math.round(performance.now()), schritt, ok, ...(e ? { fehler: ((e.name || '') + ' ' + (e.message || '')).trim() } : {}) });
+const kamLebt = st => st?.getVideoTracks()[0]?.readyState === 'live';
+async function oeffneKamera(mitMikro) {
+  mikro = null; mikroFehler = null; kamLog = [];
+  const rest = alleSpurenZu(); kamEintrag('vor dem Start offen: ' + rest + ' Spuren' + (rest ? ' (jetzt beendet)' : ''), true);
+  tonArt('playback');
+  let st = null;
+  for (let i = 1; i <= 3 && !st; i++) {
+    try { st = await gum({ video: KAMERA, audio: false }); kamEintrag('Kamera (Versuch ' + i + ')', true); }
+    catch (e) { kamEintrag('Kamera (Versuch ' + i + ')', false, e); if (i < 3) await new Promise(r => setTimeout(r, 800 * i)); else throw e; }
+  }
+  if (!mitMikro) return st;
   tonArt('play-and-record');
-  try { const st = await gum({ video: KAMERA, audio: MIKRO }); mikro = await handyMikro(new MediaStream(st.getAudioTracks())); return new MediaStream(st.getVideoTracks()); } catch { }
-  try { mikro = await handyMikro(await gum({ audio: MIKRO })); } catch (e) { mikroFehler = e.name || String(e); tonArt('playback'); }
-  return gum({ video: KAMERA, audio: false }); // Fehler hier: keine Kamera (Lektion läuft dann nur mit Ton)
+  try { mikro = await handyMikro(await gum({ audio: MIKRO })); kamEintrag('Mikro (' + (mikro.getAudioTracks()[0]?.label || '?') + ')', true); }
+  catch (e) { mikroFehler = e.name || String(e); kamEintrag('Mikro', false, e); tonArt('playback'); }
+  await new Promise(r => setTimeout(r, 300));
+  if (!kamLebt(st)) { // Mikro hat die Kamera beendet: Mikro zu, Kamera neu, Video ohne Mikro
+    kamEintrag('Kamera nach Mikro beendet', false); mikroZu(); mikroFehler = 'Kamera hat Vorrang';
+    st = await gum({ video: KAMERA, audio: false }); kamEintrag('Kamera neu (ohne Mikro)', true);
+  }
+  return st;
+}
+// Kamerabild ins Videoelement; play() darf hängen oder scheitern, entscheidend ist die laufende Spur
+async function zeigeKamera(st) {
+  vid.muted = true; vid.srcObject = st;
+  try { await Promise.race([vid.play(), new Promise((_, r) => setTimeout(() => r(new Error('play() Zeitüberschreitung')), 5000))]); kamEintrag('Bild läuft', true); }
+  catch (e) { kamEintrag('Bild abspielen', false, e); }
+  return kamLebt(st);
 }
 function mikroZu() { mikro?.getTracks().forEach(t => t.stop()); mikro = null; tonArt('playback'); }
+// Nach Stopp alles freigeben: Kamera, Mikro, Videoelement. Ergebnis kommt in den Bericht.
+function freigeben() {
+  vid.pause(); const n = alleSpurenZu(); mikro = null; vid.srcObject = null; vid.removeAttribute('src'); try { vid.load(); } catch { } tonArt('playback');
+  return { spuren_beendet: n, offen_danach: offeneSpuren().length };
+}
 
 // ---------- Aufnahme ----------
 let rec = null, recFehler = null, hinweisBis = 0;
 function hinweis(text, dauer = 6000) { const e = $('hinweis'); e.textContent = text; e.hidden = !text; hinweisBis = performance.now() + dauer; if (text && isFinite(dauer)) setTimeout(() => { if (performance.now() >= hinweisBis - 50) e.hidden = true; }, dauer); }
+// Haken beim Start (nur Mitschreiben): video = Video + Ton zum Teilen, messwerte = Messwerte + Diagnose je Sekunde
+let haken = { video: false, messwerte: false }, freigabe = null;
+const hakenText = h => 'Video ' + (h.video ? 'an' : 'aus') + ' · Messwerte ' + (h.messwerte ? 'an' : 'aus');
 function starteAufnahme(mitBild, kennung) {
-  recFehler = null; if (!$('rec').checked) return;
+  recFehler = null; if (!haken.video) return;
+  if (!mitBild) { recFehler = 'keine Kamera – keine Tonaufnahme'; return; } // keine Tonaufnahme ohne Kamera
   const A = rec = new Aufnahme({ vid, actx, mikro, mitBild, kennung, kopf: { version: VERSION, reiter: OPT.reiter, lektion_id: K?.kennung || null }, melde: t => hinweis(t), einblendung: () => ({
     zeit: mmss((performance.now() - t0) / 1000), gang: 'Gang roh ' + (last?.gaitRaw || '–') + ' / geglättet ' + (last?.gait || '–'),
     ansage: banner && performance.now() - banner.w < 3500 ? banner.msg[0] : '', hinweis: kam?.steht ? 'Kamerabild steht' : $('bildhinweis').hidden ? '' : $('bh-t').textContent }) });
@@ -192,7 +227,7 @@ function starteAufnahme(mitBild, kennung) {
   A.takt = setInterval(() => A.bericht({ version: VERSION, summary: null, ansagen: log, ...(K ? { lektion: lessonData() } : {}), ...mwData(), ...zusatz(), fertig: false, sent: false }, false), 30000);
 }
 // Zusatzfelder im Bericht
-const zusatz = () => ({ reiter: OPT.reiter || null, lektion_id: K?.kennung || null, ...(diag ? { diagnose: diagBericht() } : {}), ...(BP ? { bild: bildBericht() } : {}), ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
+const zusatz = () => ({ reiter: OPT.reiter || null, lektion_id: K?.kennung || null, haken: { ...haken, text: hakenText(haken) }, kamera_oeffnen: kamLog, ...(freigabe ? { freigabe_nach_stopp: freigabe } : {}), ...(diag ? { diagnose: diagBericht() } : {}), ...(BP ? { bild: bildBericht() } : {}), ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
 
 // ---------- Gemeinsame Bildprüfung (Logik: Bildpruefung in core.js): Ampel, Hinweis, Ansage, Pause der Lektion ----------
 // Ein Takt für alles: erst Einfrieren/Kamera-Neustart (kamPruefen), dann Pferd/Reiter. Stehendes Bild zählt als "nicht erkannt".
@@ -299,12 +334,12 @@ async function kamNeu(k) {
 async function startSession(src) {
   await checkUnsaved();
   await ready; if (!seg && !hg) return;
+  haken = { video: $('rec').checked, messwerte: $('mw').checked }; freigabe = null;
   if (src === 'cam') {
-    const st = await oeffneKamera();
-    vid.muted = true; vid.srcObject = st;
-  } else { vid.srcObject = null; vid.muted = true; vid.src = URL.createObjectURL(src); vid.loop = false; mikro = null; mikroFehler = null; }
-  echtzeit = src !== 'cam' && $('rec').checked; // Datei mit "Aufnahme an": läuft in Echtzeit wie live (Bildrate wie am Handy messbar)
-  await vid.play();
+    const st = await oeffneKamera(haken.video);
+    await zeigeKamera(st);
+  } else { alleSpurenZu(); kamLog = []; vid.srcObject = null; vid.muted = true; vid.src = URL.createObjectURL(src); vid.loop = false; mikro = null; mikroFehler = null; await vid.play(); }
+  echtzeit = src !== 'cam' && haken.video; // Datei mit "Video": läuft in Echtzeit wie live (Bildrate wie am Handy messbar)
   if (!vid.srcObject && !echtzeit) { vid.pause(); vid.currentTime = 0; } // Datei: Bild fuer Bild (VIDEO_STEP), nicht in Echtzeit
   wakeAn('start');
   $('start').style.display = 'none'; $('panel').hidden = false; $('bar').hidden = false; $('report').style.display = 'none'; $('lmbar').hidden = !learnOn;
@@ -343,16 +378,23 @@ async function loop() {
 // ---------- Lernmodus: Messwerte je Sekunde + Markierungen ----------
 // Messwerte der Gangerkennung je Sekunde (nur mit Häkchen auf der Startseite, für den Bericht)
 // Jede Sekunde eine Zeile; fehlen die Gangwerte, steht der Grund dabei (z. B. "zu wenig Bilder": Gang braucht mindestens 2,5 B/s)
-const MW_FELDER = ['s', 'asp_f', 'asp_sd', 'hip_f', 'head_f', 'gang_roh', 'gang_geglaettet', 'bps', 'grund'];
-let mwOn = false, mw = [], mwT = [];
+// v2.0.12: dazu Mittel der Bilder seit der letzten Zeile: Konfidenz Pferd/Reiter (0–1, null = nicht gefunden), Boxgröße Pferd als Anteil der Bildhöhe/-breite, Bilder mit Paar/alle
+const MW_FELDER = ['s', 'asp_f', 'asp_sd', 'hip_f', 'head_f', 'gang_roh', 'gang_geglaettet', 'bps', 'grund', 'pferd_conf', 'reiter_conf', 'box_h', 'box_b', 'paar_bilder'];
+let mwOn = false, mw = [], mwT = [], mwA = null;
+const mwAcc = () => ({ n: 0, nB: 0, cp: [], cr: [], bh: [], bw: [] });
+const mwMittel = a => a.length ? +(a.reduce((s, x) => s + x, 0) / a.length).toFixed(3) : null;
 function messwerte(r) {
   if (!mwOn || (K && K.paused)) return;
   mwT.push(r.t); while (mwT.length && mwT[0] <= r.t - 4) mwT.shift();
+  const A = mwA ||= mwAcc(); A.n++; if (r.hb && r.rider) A.nB++;
+  if (r.hb) { if (r.hconf != null) A.cp.push(r.hconf); if (vid.videoHeight) { A.bh.push((r.hb[3] - r.hb[1]) / vid.videoHeight); A.bw.push((r.hb[2] - r.hb[0]) / vid.videoWidth); } }
+  if (r.rider?.conf != null) A.cr.push(r.rider.conf);
   const s = Math.floor(K ? planT() : r.t); if (s < 0 || (mw.length && s <= mw[mw.length - 1][0])) return;
-  for (let x = mw.length ? mw[mw.length - 1][0] + 1 : s; x < s; x++) mw.push([x, null, null, null, null, null, null, null, 'keine Auswertung']);
+  for (let x = mw.length ? mw[mw.length - 1][0] + 1 : s; x < s; x++) mw.push([x, null, null, null, null, null, null, null, 'keine Auswertung', null, null, null, null, null]);
   const w = coach.gw, z = v => v === undefined || v === null ? null : +v.toFixed(3), bps = +(mwT.length / 4).toFixed(1);
   const grund = w ? null : bps < 2.5 ? 'zu wenig Bilder' : !r.hb ? 'kein Pferd' : !r.rider ? 'kein Reiter' : 'Gang noch nicht berechnet';
-  mw.push([s, z(w?.asp_f), z(w?.asp_sd), z(w?.hip_f), z(w?.head_f), r.gaitRaw || null, r.gait || null, bps, grund]);
+  const a = mwA; mwA = null;
+  mw.push([s, z(w?.asp_f), z(w?.asp_sd), z(w?.hip_f), z(w?.head_f), r.gaitRaw || null, r.gait || null, bps, grund, mwMittel(a.cp), mwMittel(a.cr), mwMittel(a.bh), mwMittel(a.bw), a.nB + '/' + a.n]);
 }
 const mwData = () => mwOn ? { messwerte_felder: MW_FELDER, messwerte_je_s: mw } : {};
 let learnOn = false, learn = { samples: [], marks: [] }, lastSampleT = -9;
@@ -416,6 +458,7 @@ async function wakeAn(anlass) {
   catch (e) { wakeLog.push({ s: diagS(), ereignis: 'fehler', anlass, text: (e.name || '') + ' ' + (e.message || '') }); }
   wakeLaeuft = false;
 }
+const SENKEN = { AB_S: 25, FENSTER_S: 20, MIN_S: 15, UNTER_BPS: 3 };
 const DIAG_FELDER = ['s', 'erkennung_bps', 'aufnahme_bps', 'aufnahme_kbit_s', 'sichtbar', 'wakelock', 'hintergrund', 'paar', 'teil'];
 let diag = null;
 const diagS = () => diag ? Math.round((performance.now() - diag.p0) / 1000) : null;
@@ -429,27 +472,27 @@ function diagTick() {
   const a = rec?.letzte || null, erk = +(diag.erk / dt).toFixed(1); diag.erk = 0;
   diag.rows.push([Math.floor((w - diag.p0) / 1000), erk, a ? a.aufnahme_bps ?? a.gemalt_bps : null, a ? a.kbit_s : null, document.visibilityState, wakeZustand(), document.hidden || spaet ? 'ja' : 'nein', BP ? (BP.paar ? 1 : 0) : null, a ? a.teil : null]);
   if (wakeZustand() === 'aus' && !document.hidden && w - (diag.wakeW || 0) > 10000) { diag.wakeW = w; wakeAn('erneut'); }
-  // Erkennung mit Aufnahme unter 3 B/s (Mittel der letzten 30 s mit Erkennung): Aufnahme einmal auf 640x360 / 10 B/s senken
-  if (rec && !rec.stufe && rec.art !== 'nur ton' && rec.letzte && diag.rows.length >= 45) {
-    const z = diag.rows.slice(-30).filter(x => x[1] > 0 && x[6] === 'nein'), m = z.length >= 20 ? z.reduce((s, x) => s + x[1], 0) / z.length : 99;
-    if (m < 3 && rec.senken('Erkennung ' + m.toFixed(1) + ' B/s')) diagEreignis('Aufnahme gesenkt (Erkennung ' + m.toFixed(1) + ' B/s)');
+  // v2.0.12: Erkennung mit Aufnahme 20 s lang im Mittel unter 3 B/s: Aufnahme eine Stufe weniger Bilder/s (15 -> 10 -> 6), frühestens nach 25 s, dann alle 20 s prüfen
+  if (rec && rec.art !== 'nur ton' && rec.letzte && diag.rows.length >= SENKEN.AB_S && diag.rows.length - (diag.senkS ?? -1e9) >= SENKEN.FENSTER_S) {
+    const z = diag.rows.slice(-SENKEN.FENSTER_S).filter(x => x[1] > 0 && x[6] === 'nein'), m = z.length >= SENKEN.MIN_S ? z.reduce((s, x) => s + x[1], 0) / z.length : 99;
+    if (m < SENKEN.UNTER_BPS && rec.senken('Erkennung ' + m.toFixed(1) + ' B/s')) { diag.senkS = diag.rows.length; diagEreignis('Aufnahme gesenkt auf ' + rec.fps + ' B/s (Erkennung ' + m.toFixed(1) + ' B/s)'); }
   }
 }
 function diagBericht() {
   const r = diag.rows, mittel = i => { const v = r.map(x => x[i]).filter(x => typeof x === 'number'); return v.length ? +(v.reduce((s, x) => s + x, 0) / v.length).toFixed(1) : null; };
-  return { felder: DIAG_FELDER, je_s: r, erkennung_bps_mittel: mittel(1), aufnahme_bps_mittel: mittel(2), wakelock_an_prozent: r.length ? Math.round(100 * r.filter(x => x[5] === 'an').length / r.length) : null,
+  return { ...(haken.messwerte ? { felder: DIAG_FELDER, je_s: r } : { je_s: 'nur mit Haken Messwerte' }), erkennung_bps_mittel: mittel(1), aufnahme_bps_mittel: mittel(2), wakelock_an_prozent: r.length ? Math.round(100 * r.filter(x => x[5] === 'an').length / r.length) : null,
     hintergrund_s: r.filter(x => x[6] === 'ja').length, wakelock: wakeLog, ereignisse: diag.ereignisse };
 }
 function diagRows() {
   if (!diag) return []; const d = diagBericht();
-  return [['Diagnose', 'Erkennung Ø ' + (d.erkennung_bps_mittel ?? '–') + ' B/s · Aufnahme Ø ' + (d.aufnahme_bps_mittel ?? '–') + ' B/s · Wake Lock an ' + (d.wakelock_an_prozent ?? '–') + ' % · Hintergrund/gedrosselt ' + d.hintergrund_s + ' s']];
+  return [['Diagnose', 'Erkennung Ø ' + ((stats?.frames ? d.erkennung_bps_mittel : null) ?? '–') + ' B/s · Aufnahme Ø ' + (d.aufnahme_bps_mittel ?? '–') + ' B/s · Wake Lock an ' + (d.wakelock_an_prozent ?? '–') + ' % · Hintergrund/gedrosselt ' + d.hintergrund_s + ' s']];
 }
 // Bericht je Teilstück: "Bild bis … s von 300" und Bildzahl (Abbruch fällt sofort auf)
 function teilHtml(info) {
   const el = $('rep-auf'); if (!el || !info?.teilstuecke) return;
   const t = info.teilstuecke, n = info.neustarts?.length || 0;
   el.innerHTML = '<h3>Aufnahme je Teilstück</h3><table>' + t.map(x => `<tr><td>Teil ${x.nr} (${x.art})</td><td>${x.bild_bis_text ? x.bild_bis_text + ' · ' + x.bilder + ' Bilder (' + x.bilder_pro_s + ' B/s)' : Math.round(x.dauer_s) + ' s nur Ton'}</td></tr>`).join('') +
-    `<tr><td>Aufnahme hing, neu gestartet</td><td>${n}×${n ? ' (' + info.neustarts.map(e => 'bei ' + mmss(e.s) + ': ' + e.grund).join('; ') + ')' : ''}</td></tr>` + (info.gesenkt ? `<tr><td>Aufnahme gesenkt</td><td>${info.bild} · ${info.gesenkt.grund}</td></tr>` : '') + '</table>';
+    `<tr><td>Aufnahme hing, neu gestartet</td><td>${n}×${n ? ' (' + info.neustarts.map(e => 'bei ' + mmss(e.s) + ': ' + e.grund).join('; ') + ')' : ''}</td></tr>` + (info.gesenkt_liste ? `<tr><td>Aufnahme gesenkt</td><td>${info.gesenkt_liste.map(g => 'bei ' + mmss(g.s) + ' auf ' + g.fps + ' B/s (' + g.grund + ')').join('; ')}</td></tr>` : '') + '</table>';
 }
 
 // ---------- Bericht ----------
@@ -460,27 +503,32 @@ function stopSession() {
   running = false; speechSynthesis.cancel(); unlocked = false; diagStop(); try { wake?.release(); } catch { } wake = null;
   const isL = !!K, HK = isL ? 'rc_lek_hist' : 'rc_u_hist', LK = isL ? 'rc_lek_last' : 'rc_u_last';
   if (isL) { clearInterval(K.timer); clearInterval(K.saveTimer); K.endPT = planT(); if (K.ende !== 'fertig') stopSound(); btStop(); }
-  vid.pause(); vid.srcObject?.getTracks().forEach(t => t.stop());
-  const a = stats.ang, mins = (isL ? Math.max(0, K.endPT) / 60 : !vid.srcObject && isFinite(vid.currentTime) ? vid.currentTime / 60 : (Date.now() - stats.start) / 60000).toFixed(1);
+  const live = !!vid.srcObject, vZeit = vid.currentTime;
+  freigabe = freigeben(); // Kamera, Mikro und Videoelement sofort frei (Recorder hat sein Ende schon bekommen)
+  const a = stats.ang, mins = (isL ? Math.max(0, K.endPT) / 60 : !live && isFinite(vZeit) ? vZeit / 60 : (Date.now() - stats.start) / 60000).toFixed(1);
   const behind = a.length ? Math.round(100 * a.filter(v => v < -5).length / a.length) : null;
   const med = a.length ? [...a].sort((x, y) => x - y)[a.length >> 1].toFixed(0) : '–';
-  const gsum = Object.values(stats.gait).reduce((s, v) => s + v, 0) || 1;
+  // Gang-Anteile bezogen auf ALLE ausgewerteten Bilder (vorher nur auf Bilder mit Gang: wenige Schritt-Bilder ergaben "Schritt 100 %")
+  const gsum = Math.max(1, stats.frames), gunsicher = stats.frames - Object.values(stats.gait).reduce((s, v) => s + v, 0);
+  const gangRows = !stats.frames ? [['Gang', '–']] : [...Object.entries(stats.gait).map(([g, v]) => ['Anteil ' + g, Math.round(100 * v / gsum) + ' %']), ['Anteil unsicher (kein Gang)', Math.round(100 * gunsicher / gsum) + ' %']];
   const cnt = {}; log.filter(l => l.kind === 'c').forEach(l => cnt[l.text] = (cnt[l.text] || 0) + 1);
-  const rows = [['Dauer', mins + ' min'], ['Pferd erkannt', Math.round(100 * stats.horse / Math.max(1, stats.frames)) + ' %'], ['Nase zur Senkrechten (Mittel)', med + '°'], ['Anteil hinter der Senkrechten', behind === null ? '–' : behind + ' %'],
-  ...Object.entries(stats.gait).map(([g, v]) => ['Anteil ' + g, Math.round(100 * v / gsum) + ' %']), ['Ansagen gesamt', log.length], ['davon Korrekturen', log.filter(l => l.kind === 'c').length], ['davon Lob', log.filter(l => l.kind === 'p').length]];
+  const rows = [['Dauer', mins + ' min'], ['Haken', hakenText(haken)], ['Pferd erkannt', stats.frames ? Math.round(100 * stats.horse / stats.frames) + ' %' : '–'], ['Nase zur Senkrechten (Mittel)', med + '°'], ['Anteil hinter der Senkrechten', behind === null ? '–' : behind + ' %'],
+  ...gangRows, ['Ansagen gesamt', log.length], ['davon Korrekturen', log.filter(l => l.kind === 'c').length], ['davon Lob', log.filter(l => l.kind === 'p').length]];
   // Fehleranteile je Bereich, Punktzahl, Schwerpunkte
   const share = {}; for (const c in CAT) if ((stats.seen[c] || 0) > 10) share[c] = Math.round(100 * (stats.fault[c] || 0) / stats.seen[c]);
   const vals = Object.values(share), score = vals.length ? Math.max(0, Math.round(100 - vals.reduce((s, v) => s + v, 0) / vals.length)) : null;
   const worst = Object.entries(share).filter(([, v]) => v >= 15).sort((x, y) => y[1] - x[1]).slice(0, 3), good = Object.entries(share).filter(([, v]) => v < 10).map(([c]) => GOOD[c]);
-  const src = isL ? 'Lektion' : vid.srcObject ? 'Live' : 'Video';
+  const src = isL ? 'Lektion' : live ? 'Live' : 'Video';
   const sum = { d: new Date().toISOString().slice(0, 16).replace('T', ' '), src, mins: +mins, score, med: med === '–' ? null : +med, behind, share };
   let hist = []; try { hist = JSON.parse(localStorage.getItem(HK) || '[]'); } catch { }
   const prev = hist.filter(h => h.src === src).slice(-1)[0];
   if (+mins >= 0.5) { hist.push(sum); hist = hist.slice(-30); try { localStorage.setItem(HK, JSON.stringify(hist)); } catch { } }
   const trend = (n, o, better) => o === null || o === undefined || n === null ? '' : n === o ? ' (=)' : ((better === 'up' ? n > o : n < o) ? ' (↑ besser als letztes Mal: ' + o + ')' : ' (↓ letztes Mal: ' + o + ')');
   rows.unshift(['Gesamtpunkte', score === null ? '–' : score + ' / 100' + trend(score, prev?.score, 'up')]);
-  rows.push(['Schrittpausen nach Arbeit', stats.walks], ['Längste Arbeitsphase ohne Pause', Math.round(stats.maxWork / 60 * 10) / 10 + ' min'], ['Quelle', src], ['Technik', VERSION + ' · ' + backend + ' · ' + $('fps').textContent]);
+  rows.push(['Schrittpausen nach Arbeit', stats.walks], ['Längste Arbeitsphase ohne Pause', Math.round(stats.maxWork / 60 * 10) / 10 + ' min'], ['Quelle', src], ['Technik', VERSION + ' · ' + backend + ' · ' + (stats.frames && !/^–/.test($('fps').textContent) ? $('fps').textContent : '– Bilder/s')]);
   if (isL) rows.unshift(...lessonRows());
+  if (kamLog.length) rows.push(['Kamera öffnen', kamLog.map(x => x.schritt + (x.ok ? ' ✓' : ' ✗' + (x.fehler ? ' ' + x.fehler : ''))).join(' · ')]);
+  rows.push(['Freigabe nach Stopp', freigabe.spuren_beendet + ' Spuren beendet, offen danach ' + freigabe.offen_danach]);
   rows.push(...bRows, ...diagRows());
   if (kam?.ereignisse.length) rows.push(['Kamerabild eingefroren', kam.ereignisse.length + '× · Neustarts ' + kam.neustarts]);
   const behindRow = rows.find(r => r[0] === 'Anteil hinter der Senkrechten'); if (behindRow && behind !== null) behindRow[1] += trend(behind, prev?.behind, 'down');
@@ -500,7 +548,8 @@ function stopSession() {
   store(LK, cur);
   $('rec-box').innerHTML = '';
   if (A) { // Aufnahme fertig schreiben, dann Endstand in den Bericht
-    $('rec-box').textContent = 'Aufnahme wird gesichert …';
+    // Teilen-Knopf sofort sichtbar (groß, oben im Bericht); aktiv, sobald die Dateien bereitliegen
+    $('rec-box').innerHTML = '<p class="rb-t">Aufnahme wird gesichert …</p><div class="rb-b"><button class="main rb-s" disabled>Video + Bericht teilen</button></div>';
     aFertig.catch(e => A.merke(e.message)).then(async () => {
       mikroZu(); cur.aufnahme = A.info(); teilHtml(cur.aufnahme); cur.bericht = $('rep').innerText; store(LK, cur); await A.bericht(cur, true);
       if (lastData === cur) aufnahmeBox($('rec-box'), { kopf: A.kopf, teile: await A.dateien(), json: () => { cur.bericht = $('rep').innerText || cur.bericht; return cur; } });
@@ -508,7 +557,7 @@ function stopSession() {
     });
   } else if (!isL) setTimeout(() => { sendData(cur, true).catch(() => { }); }, 300);
   $('dl-info').textContent = isL ? 'Bericht im Browser zwischengespeichert. Bitte jetzt herunterladen.' : '';
-  $('report').style.display = 'block'; $('panel').hidden = true; $('bar').hidden = true; $('lmbar').hidden = true; $('lpanel').hidden = true; $('lbar').hidden = true; $('cd').hidden = true; document.body.classList.remove('lek');
+  $('report').style.display = 'block'; try { scrollTo(0, 0); } catch { } $('panel').hidden = true; $('bar').hidden = true; $('lmbar').hidden = true; $('lpanel').hidden = true; $('lbar').hidden = true; $('cd').hidden = true; document.body.classList.remove('lek');
 }
 // Aufnahme teilen / löschen. Dateien liegen schon bereit, damit das Teilen-Fenster direkt im Fingertipp aufgeht (iOS)
 const mb = b => (b / 1e6).toFixed(b < 1e7 ? 1 : 0) + ' MB';
@@ -536,10 +585,12 @@ function aufnahmeBox(el, { kopf, teile, json, immerLoeschen, fertig }) {
   };
 }
 // Beim Öffnen der Seite: liegt noch eine Aufnahme im Browser (Absturz, neu geladen, nicht gelöscht)?
-async function zeigeFunde() {
+// vorStart: vor dem nächsten Start nur ungeteilte Aufnahmen zeigen ("Später" startet trotzdem)
+async function zeigeFunde(vorStart) {
   let f = []; try { f = await gefunden(rec?.id); } catch { }
   for (const { kopf, teile } of f) {
-    if (running || K || $('start').style.display === 'none') return;
+    if (vorStart && kopf.geteilt) continue;
+    if (running || (K && !vorStart) || $('start').style.display === 'none') return;
     const wann = new Date(kopf.id).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
     const b = kopf.bericht || { version: kopf.version, reiter: kopf.reiter || null, lektion_id: kopf.lektion_id, ansagen: [] };
     const d = { ...b, aufnahme: { ...(b.aufnahme || {}), abgebrochen: kopf.status !== 'fertig', gesamtgroesse_bytes: teile.reduce((s, t) => s + t.groesse_bytes, 0), teilstuecke: teile.map(({ id, blob, ...x }) => x) } };
@@ -567,6 +618,7 @@ function download(data) {
 }
 // beim Start: gibt es noch einen nicht gespeicherten Bericht? Hinweis mit Herunterladen / Verwerfen (kein Teilen-Fenster)
 async function checkUnsaved() {
+  await zeigeFunde(true); // ungeteilte Aufnahme: Hinweis vor dem Start
   for (const key of ['rc_lek_last', 'rc_u_last']) {
     let d = null; try { d = JSON.parse(localStorage.getItem(key) || 'null'); } catch { }
     if (!d || d.sent) continue;
@@ -607,11 +659,10 @@ async function startLesson(file, kennung, ohneSperre = false) {
   let plan; try { plan = await (await fetch('./' + file, { cache: 'no-cache' })).json(); } catch (e) { status('Plan nicht geladen: ' + e.message); btStop(); return; }
   status('Lade Ansagen …'); await soundsReady;
   wakeAn('start');
-  let cam = false;
-  try {
-    const st = await oeffneKamera();
-    vid.muted = true; vid.srcObject = st; await vid.play(); cam = true;
-  } catch (e) { cam = false; vid.srcObject = null; }
+  let cam = false; haken = { video: $('rec').checked, messwerte: $('mw').checked }; freigabe = null;
+  try { cam = await zeigeKamera(await oeffneKamera(haken.video)); }
+  catch (e) { cam = false; if (!kamLog.some(x => !x.ok)) kamEintrag('Kamera', false, e); }
+  if (!cam) { mikroZu(); alleSpurenZu(); vid.srcObject = null; } // ohne Kamera: auch kein Mikro
   K = { file, kennung, plan, lek: new Lektion(plan, durOf, { darf: bildDarf }), cam, paused: false, pausedMs: 0, pauseAt: 0, startPerf: 0, startUTC: null, gang: [], lastSec: -1, lastFrameW: 0, ende: null };
   K.phasen = phasenAus(K.lek); K.wSek = -1;
   coach = new Coach({ ...FREQ.normal, maxPerMin: plan.regeln?.korrekturen_pro_min_max ?? 3, freiMaxPerMin: plan.regeln?.frei_max_pro_min ?? 5, lesson: true, cats: LESSON_CATS,
@@ -672,7 +723,7 @@ function showLesson(t) {
   $('l-gang').textContent = i.gang + (i.hand ? ' · Hand ' + i.hand : '');
   $('l-rest').textContent = 'Rest ' + mmss(i.rest) + ' (Stunde ' + mmss(i.total) + ')';
   $('l-next').textContent = i.next ? 'Nächste in ' + mmss(i.next.in) + ': ' + i.next.text : 'Nächste: –';
-  $('l-erk').textContent = 'Erkannter Gang: ' + (K.cam ? (last?.gait || 'unsicher') : 'ohne Kamera');
+  $('l-erk').textContent = 'Erkannter Gang: ' + (K.cam ? (last?.gait || 'unsicher') : '– (ohne Kamera)');
   if (!K.paused) showBanner();
 }
 // Korrektur (und im Abschnitt "frei" auch Lob) aus der Kamera: nur, wenn der Plan sie gerade zulässt
@@ -786,4 +837,4 @@ function zeigeLektionen() {
 zeigeLektionen();
 fetch('./lektionen.json', { cache: 'no-cache' }).then(r => r.json()).then(l => { if (Array.isArray(l) && l.length) { LEKTIONEN = l; zeigeLektionen(); } }).catch(() => { });
 zeigeFunde();
-window.__state = () => ({ diag: diag && diagBericht(), mw, rec: rec && { stufe: rec.stufe, letzte: rec.letzte, neustarts: rec.neustarts, pausiert: rec.pausiert, senken: g => rec.senken(g) }, anh, bild: BP && { z: BP.zustand, ampel: BP.ampel(), text: BP.text(), ...bildBericht() }, paused: !!K?.paused, hin: $('bildhinweis').hidden ? null : $('bildhinweis').innerText, kam: kam && kamBericht(), auf: rec?.info(), hg: !!hg, running, bt: !!btOsc, t: planT(), lek: K?.lek?.log, log, frames: stats?.frames, horse: stats?.horse, fps: $('fps').textContent, gait: last?.gait, ang: last?.m?.ang });
+window.__state = () => ({ cam: K ? K.cam : !!vid.srcObject, spuren: offeneSpuren().length, kamLog, haken, freigabe, recFps: rec?.fps ?? null, diag: diag && diagBericht(), mw, rec: rec && { stufe: rec.stufe, letzte: rec.letzte, neustarts: rec.neustarts, pausiert: rec.pausiert, senken: g => rec.senken(g) }, anh, bild: BP && { z: BP.zustand, ampel: BP.ampel(), text: BP.text(), ...bildBericht() }, paused: !!K?.paused, hin: $('bildhinweis').hidden ? null : $('bildhinweis').innerText, kam: kam && kamBericht(), auf: rec?.info(), hg: !!hg, running, bt: !!btOsc, t: planT(), lek: K?.lek?.log, log, frames: stats?.frames, horse: stats?.horse, fps: $('fps').textContent, gait: last?.gait, ang: last?.m?.ang });

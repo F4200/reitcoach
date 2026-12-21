@@ -1,9 +1,12 @@
 // Aufnahme in der App: Kamerabild mit Einblendungen + Handy-Mikro + Ansagen, in Teilstücken, gesichert im Browser (IndexedDB).
 // Es wird nichts gesendet. Teilen geht nur über den Knopf (Web Share).
 export const TEIL_S = 300;                 // Länge eines Teilstücks
-// Stufen der Aufnahme: kurze Bildseite, Bilder pro Sekunde (fest), Video-Bitrate. Stufe 1, wenn die Erkennung unter 3 B/s fällt.
-export const STUFEN = [{ kurz: 480, fps: 15, bit: 1_000_000 }, { kurz: 360, fps: 10, bit: 600_000 }];
+// Stufen der Aufnahme: kurze Bildseite, Bilder pro Sekunde (fest), Video-Bitrate. Fällt die Erkennung unter 3 B/s, eine Stufe tiefer.
+// v2.0.12: Senken ändert nur die Bildrate (gleiche Größe, gleicher Strom, gleiches Teilstück). Die Bitrate gilt ab dem nächsten Teilstück.
+export const STUFEN = [{ kurz: 480, fps: 15, bit: 1_000_000 }, { kurz: 480, fps: 10, bit: 800_000 }, { kurz: 480, fps: 6, bit: 600_000 }];
 const BIT_TON = 64_000;
+const STUMM_S = 3; // so lange Stille, bevor "Mikro stumm" gemeldet wird
+const LEER = { BYTES: 2048, DAUER_S: 1 }; // kleinere/kürzere Teilstücke werden verworfen
 // Wächter: in 10 s weniger als 5 Bilder in der Aufnahme (oder nur noch Ton-Daten) -> "Aufnahme hängt", neues Teilstück
 export const WACHE = { FENSTER_S: 10, MIN_BILDER: 5, MIN_KBIT_ANTEIL: 0.2, MAX_NEU: 30 };
 export const MIKRO = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
@@ -57,7 +60,10 @@ export class Aufnahme {
     const spur = this.mikro?.getAudioTracks()[0];
     if (spur) {
       this.quelle = this.actx.createMediaStreamSource(this.mikro); this.quelle.connect(this.mix);
-      spur.addEventListener('ended', () => this.aktiv && this.merke('Mikro beendet')); spur.addEventListener('mute', () => this.aktiv && this.merke('Mikro stumm'));
+      spur.addEventListener('ended', () => this.aktiv && this.merke('Mikro beendet'));
+      // v2.0.12: "Mikro stumm" nur bei echter Stille länger als 3 s (Spur stumm geschaltet oder Pegel digital null), nicht bei kurzen Aussetzern
+      spur.addEventListener('mute', () => { this.stummSeit ??= performance.now(); }); spur.addEventListener('unmute', () => { this.stummSeit = null; });
+      try { this.pegel = this.actx.createAnalyser(); this.pegel.fftSize = 2048; this.quelle.connect(this.pegel); this.pegelBuf = new Float32Array(this.pegel.fftSize); } catch { this.pegel = null; }
     }
     this.mikroName = spur ? spur.label || 'unbekannt' : null; this.mikroWerte = spur?.getSettings?.() || null;
     if (this.art !== 'nur ton') {
@@ -97,12 +103,21 @@ export class Aufnahme {
     const s = Math.round((performance.now() - this.sek0) / 1000), z = { s, bilder: this.zaehlt ? this.gesehen : null, gemalt: this.bilder, kbit: this.sliceOk ? Math.round(this.bytes * 8 / 1000) : null };
     const v = this.vorher || { bilder: 0, gemalt: 0 }; this.vorher = { bilder: z.bilder ?? 0, gemalt: z.gemalt }; this.bytes = 0;
     const zeile = { s, aufnahme_bps: this.zaehlt ? z.bilder - v.bilder : null, gemalt_bps: z.gemalt - v.gemalt, kbit_s: z.kbit, daten: this.ev, teil: this.lauf?.nr ?? null }; this.ev = 0;
-    this.letzte = zeile; const t = this.lauf;
+    this.letzte = zeile; this.stille(s); const t = this.lauf;
     if (t && this.art !== 'nur ton') {
       t.sek.push(zeile); t.bilderZ += zeile.aufnahme_bps ?? zeile.gemalt_bps;
       if ((zeile.aufnahme_bps ?? 1) > 0 && (!this.datenRegel(t.sek) || zeile.kbit_s * 1000 > BIT_TON * 1.5)) t.bildBis = (performance.now() - t.p0) / 1000;
     }
     this.wache();
+  }
+  // Stille > STUMM_S: einmal melden, Ende vermerken (mikro_stumm im Bericht)
+  stille(s) {
+    if (!this.quelle) return;
+    let leise = false; if (this.pegel) { this.pegel.getFloatTimeDomainData(this.pegelBuf); let m = 0; for (const v of this.pegelBuf) m = Math.max(m, Math.abs(v)); leise = m < 1e-4; }
+    const w = performance.now(); if (leise) this.leiseSeit ??= w; else this.leiseSeit = null;
+    const ab = [this.stummSeit, this.leiseSeit].filter(x => x != null), seit = ab.length ? Math.min(...ab) : null;
+    if (seit !== null && w - seit > STUMM_S * 1000) { if (!this.stumm) { this.stumm = { ab_s: Math.max(0, s - Math.round((w - seit) / 1000)), bis_s: null, art: this.stummSeit != null ? 'Spur stumm' : 'Pegel null' }; (this.stummListe ||= []).push(this.stumm); this.merke('Mikro stumm (Stille > ' + STUMM_S + ' s)'); } }
+    else if (seit === null && this.stumm) { this.stumm.bis_s = s; this.stumm = null; }
   }
   wache() {
     const t = this.lauf; if (!t || this.art === 'nur ton' || this.pausiert) return;
@@ -121,12 +136,13 @@ export class Aufnahme {
     else { this.neuerStrom(); }
     if (this.lauf) this.weiter(); else this.neuesTeil();
   }
-  // Erkennung zu langsam: kleinere Aufnahme (einmal)
+  // Erkennung zu langsam: eine Stufe weniger Bilder pro Sekunde, ohne neuen Strom und ohne neues Teilstück
   senken(grund) {
-    if (this.stufe || this.art === 'nur ton' || !this.cv) return false;
-    this.stufe = 1; clearInterval(this.uhr); this.groesse(); this.male(); this.neuerStrom(); this.uhr = setInterval(() => this.male(), 1000 / this.fps);
-    this.merke('gesenkt auf ' + this.cv.width + 'x' + this.cv.height + ', ' + this.fps + ' B/s (' + grund + ')'); this.gesenkt = { utc_ms: Date.now(), grund };
-    if (this.lauf) this.weiter(); return true;
+    if (this.stufe >= STUFEN.length - 1 || this.art === 'nur ton' || !this.cv) return false;
+    this.stufe++; clearInterval(this.uhr); this.uhr = setInterval(() => this.male(), 1000 / this.fps);
+    const e = { utc_ms: Date.now(), s: Math.round((performance.now() - this.sek0) / 1000), teil: this.lauf?.nr ?? null, stufe: this.stufe, fps: this.fps, grund };
+    (this.gesenktListe ||= []).push(e); this.gesenkt = e;
+    this.merke('gesenkt auf ' + this.fps + ' B/s (' + grund + ')'); return true;
   }
   strom() { return new MediaStream([...(this.bild ? this.bild.getVideoTracks() : []), ...this.mix.stream.getAudioTracks()]); }
   neuesTeil() {
@@ -154,7 +170,8 @@ export class Aufnahme {
     try { if (t.rec.state !== 'inactive') t.rec.stop(); } catch { }
     await Promise.race([t.fertig, new Promise(r => setTimeout(r, 8000))]);
     const mime = t.rec.mimeType || t.daten[0]?.type || '', blob = new Blob(t.daten, { type: mime.split(';')[0] }); t.daten = [];
-    if (!blob.size) { this.merke('Teil ' + t.nr + ' ist leer'); if (this.aktiv && t.art !== 'nur ton' && this.art !== 'nur ton') { this.nurTon('Teil ohne Daten'); const l = this.lauf; if (l) { this.neuesTeil(); this.sichern.push(this.abschliessen(l)); } } return; }
+    if (blob.size && (blob.size < LEER.BYTES || dauer < LEER.DAUER_S)) { (this.verworfen ||= []).push({ nr: t.nr, dauer_s: +dauer.toFixed(1), bytes: blob.size }); this.merke('Teil ' + t.nr + ' leer, verworfen'); return; }
+    if (!blob.size) { (this.verworfen ||= []).push({ nr: t.nr, dauer_s: +dauer.toFixed(1), bytes: 0 }); this.merke('Teil ' + t.nr + ' ist leer'); if (this.aktiv && t.art !== 'nur ton' && this.art !== 'nur ton') { this.nurTon('Teil ohne Daten'); const l = this.lauf; if (l) { this.neuesTeil(); this.sichern.push(this.abschliessen(l)); } } return; }
     const name = 'reitcoach_' + this.kennung + '_' + new Date(this.id).toISOString().slice(0, 16).replace(/[T:]/g, '-') + '_teil' + t.nr + '.' + endung(mime);
     const teil = { id: this.id, nr: t.nr, name, art: t.art, start_utc_ms: t.start_ms, ende_utc_ms: ende_ms, dauer_s: +dauer.toFixed(1), groesse_bytes: blob.size, bitrate_kbit_s: Math.round(blob.size * 8 / dauer / 1000), typ: mime, bilder_pro_s: t.art === 'nur ton' ? null : +(bilder / dauer).toFixed(1), gesichert: true,
       ...(t.art === 'nur ton' ? {} : { bilder: this.zaehlt ? t.bilderZ : bilder, bilder_quelle: this.zaehlt ? 'Bildstrom' : 'gemalt', bild_bis_s: Math.min(Math.round(dauer), Math.round(t.bildBis)), bild_bis_text: 'Bild bis ' + Math.min(Math.round(dauer), Math.round(t.bildBis)) + ' s von ' + Math.round(dauer), stufe: STUFEN[t.stufe].kurz + 'p ' + STUFEN[t.stufe].fps + ' B/s', bilder_je_s: t.sek.map(x => x.aufnahme_bps ?? x.gemalt_bps) }) };
@@ -177,7 +194,7 @@ export class Aufnahme {
     const lief = this.aktiv; this.aktiv = false; clearTimeout(this.wechsel);
     if (lief && this.lauf) { this.sichern.push(this.abschliessen(this.lauf)); this.lauf = null; }
     for (let i = 0; i < this.sichern.length; i++) await this.sichern[i];
-    clearInterval(this.uhr); clearInterval(this.takt); this.bild?.getTracks().forEach(t => t.stop()); this.probeAus(); this.cv?.remove(); this.mikro?.getTracks().forEach(t => t.stop()); try { this.quelle?.disconnect(); } catch { }
+    clearInterval(this.uhr); clearInterval(this.takt); this.bild?.getTracks().forEach(t => t.stop()); this.probeAus(); this.cv?.remove(); this.mikro?.getTracks().forEach(t => t.stop()); try { this.quelle?.disconnect(); this.pegel?.disconnect(); } catch { } this.mix?.stream.getTracks().forEach(t => t.stop()); try { this.mix?.disconnect(); } catch { } this.freigegeben = true;
   }
   // Zwischenstand bzw. Endstand des Berichts neben dem Video sichern
   async bericht(data, fertig) { this.kopf.bericht = data; if (fertig) this.kopf.status = 'fertig'; try { await kopfSpeichern(this.kopf); } catch { } }
@@ -185,9 +202,9 @@ export class Aufnahme {
     const t = this.teile, sum = t.reduce((s, x) => s + x.groesse_bytes, 0), d = t.reduce((s, x) => s + x.dauer_s, 0);
     return { art: this.art, ...(this.grund ? { rueckfall_grund: this.grund } : {}), start_utc_ms: this.id, mikro_geraet: this.mikroName, mikro_einstellungen: this.mikroWerte, bild: this.cv && this.art !== 'nur ton' ? this.cv.width + 'x' + this.cv.height : null,
       bilder_pro_s_soll: this.art === 'nur ton' ? null : this.fps, bilder_einzeln: !!this.einzeln, bilder_gezaehlt: !!this.zaehlt, daten_je_s: this.sliceOk,
-      neustarts: this.neustarts, ...(this.gesenkt ? { gesenkt: this.gesenkt } : {}),
+      neustarts: this.neustarts, ...(this.gesenktListe ? { gesenkt: this.gesenkt, gesenkt_liste: this.gesenktListe } : {}),
       bitrate_soll_kbit_s: ((this.art === 'nur ton' ? 0 : STUFEN[this.stufe].bit) + BIT_TON) / 1000, bitrate_ist_kbit_s: d ? Math.round(sum * 8 / d / 1000) : null, gesamtgroesse_bytes: sum,
-      teilstuecke: t.map(({ id, blob, ...x }) => x), meldungen: this.fehler };
+      teilstuecke: t.map(({ id, blob, ...x }) => x), ...(this.verworfen ? { verworfene_teile: this.verworfen } : {}), mikro_stumm: this.stummListe || [], freigegeben: !!this.freigegeben, meldungen: this.fehler };
   }
   dateien() { return teileLaden(this.id).catch(() => []).then(g => [...g, ...this.teile.filter(t => !t.gesichert)].sort((a, b) => a.nr - b.nr)); }
 }

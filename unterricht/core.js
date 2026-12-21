@@ -226,7 +226,7 @@ export class Coach {
     if (!h) { this.miss++; this.hist.push(r); return this.after(r); }
     const toF = (x, y) => [crop[0] + (x - P.ox) / P.sc, crop[1] + (y - P.oy) / P.sc];
     const hb = [...toF(h.box[0], h.box[1]), ...toF(h.box[2], h.box[3])];
-    this.track = hb; this.miss = 0; r.hb = hb;
+    this.track = hb; this.miss = 0; r.hb = hb; r.hconf = h.conf;
     const persons = decodePersons(op.out0).map(p => ({ ...p, box: [...toF(p.box[0], p.box[1]), ...toF(p.box[2], p.box[3])], kp: p.kp.map(q => toF(q[0], q[1])) }));
     const rd = pickRider(persons, hb); r.rider = rd;
     if (rd) {
@@ -328,6 +328,7 @@ export const BILD = {
   ANHALTEN_S: 300,  // so lange ohne Bild -> einmal "Lektion angehalten" (Bildschirm), Aufnahme pausiert
   WERT_S: 5,        // Lob nur mit Messwerten aus dieser Zeit
   ALT_S: 2,         // so lange gilt die letzte Auswertung, wenn kein neues Bild fertig wurde
+  HALTEN_S: 2,      // v2.0.12: Pferd/Reiter/Paar gelten so lange nach dem letzten Treffer weiter (kein Flackern, "Kein Pferd im Bild" erst danach)
   ANTEIL: 0.5,      // Anteil der Bilder einer Sekunde, in denen Pferd bzw. Reiter erkannt sein muss
 };
 const WERTE = ['ang', 'gaze', 'lean', 'hand', 'elbow', 'heel'];
@@ -338,22 +339,25 @@ export class Bildpruefung {
     this.nurAnzeige = !!o.nurAnzeige; this.t0 = t; this.zustand = 'start'; this.ruhe = false;
     this.sek = Math.floor(t); this.n = this.nP = this.nR = this.nB = 0; this.tPaar = null;
     this.pferd = this.reiter = this.paar = this.steht = false; this.teils = false;
-    this.ok = 0; this.letztPaar = t; this.letztBild = -99; this.letztWert = -99; this.letztAnsage = null;
+    this.ok = 0; this.letztPaar = t; this.letztBild = -99; this.letztWert = -99; this.letztAnsage = null; this.tP = this.tR = this.tB = null;
     this.sekunden = 0; this.sekPaar = 0; this.startBei = null; this.luecken = []; this.offen = null; this.erinnert = 0;
   }
   frame(t, r) {
     this.zu(t);
-    const p = !!r.hb, b = p && !!r.rider; this.n++; this.letztBild = t; if (p) this.nP++; if (b) { this.nR++; this.nB++; this.tPaar = t; }
+    const p = !!r.hb, b = p && !!r.rider; this.n++; this.letztBild = t; if (p) { this.nP++; this.tP = t; } if (b) { this.nR++; this.nB++; this.tPaar = this.tR = this.tB = t; }
     if (WERTE.some(k => r[k] !== undefined)) this.letztWert = t;
   }
   // abgelaufene Sekunden abschließen
   zu(t) {
     for (const s = Math.floor(t); this.sek < s; this.sek++) {
+      // Halten: ein Treffer gilt bis HALTEN_S danach weiter. Gehaltene Sekunden zählen nicht für "wieder da" (ok), setzen es aber auch nicht zurück.
+      const halt = x => x !== null && this.sek + 1 - x <= BILD.HALTEN_S;
       if (this.steht) { this.pferd = this.reiter = this.paar = this.teils = false; this.ok = 0; }
       else if (this.n) {
-        const q = x => x / this.n >= BILD.ANTEIL; this.pferd = q(this.nP); this.reiter = q(this.nR); this.paar = q(this.nB); this.teils = !this.paar && this.nP > 0;
-        if (this.paar) { this.ok++; this.letztPaar = this.tPaar; } else this.ok = 0;
-      } else if (this.sek + 1 - this.letztBild > BILD.ALT_S) { this.pferd = this.reiter = this.paar = this.teils = false; this.ok = 0; }
+        const q = x => x / this.n >= BILD.ANTEIL, echt = q(this.nB);
+        this.pferd = q(this.nP) || halt(this.tP); this.reiter = q(this.nR) || halt(this.tR); this.paar = echt || halt(this.tB); this.teils = !this.paar && this.nP > 0;
+        if (echt) { this.ok++; this.letztPaar = this.tPaar; } else if (!this.paar) this.ok = 0;
+      } else if (this.sek + 1 - this.letztBild > BILD.ALT_S) { this.pferd = halt(this.tP); this.reiter = halt(this.tR); this.paar = halt(this.tB); this.teils = false; if (!this.paar) this.ok = 0; }
       this.n = this.nP = this.nR = this.nB = 0;
       if (!this.ruhe) { this.sekunden++; if (this.paar) this.sekPaar++; }
     }

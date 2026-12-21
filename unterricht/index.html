@@ -85,7 +85,8 @@ input[type=file]{display:none}
 .dlg[hidden],#hinweis[hidden],#rec-an[hidden],.rb-b[hidden],.rb-l[hidden]{display:none}
 .dlg .box{background:#222;border:1px solid #555;border-radius:12px;padding:16px;max-width:480px;width:100%;max-height:100%;overflow:auto}
 .rb-b,.rb-e{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
-#rec-box:not(:empty){border:1px solid #444;border-radius:10px;padding:4px 12px;margin:8px 0}
+#rec-box:not(:empty){border:2px solid var(--sand,#c9a96e);border-radius:12px;padding:8px 12px;margin:8px 0 14px}
+#rec-box .rb-s{font-size:1.25em;padding:16px 20px;min-width:70%}
 #hinweis{position:absolute;left:50%;top:66%;transform:translate(-50%,-50%);max-width:70%;padding:10px 16px;border-radius:10px;background:#b8322ae6;font-size:18px;font-weight:700;text-align:center;z-index:2}
 #hinweis,#rec-an{pointer-events:none}
 #rec-an{position:absolute;left:calc(env(safe-area-inset-left) + 8px);top:60%;padding:2px 8px;border-radius:8px;background:#000a;color:#ff9a8f;font-size:13px;font-weight:700;z-index:2}
@@ -209,7 +210,7 @@ html,body{height:100dvh}
       <input type="file" id="file" accept="video/*">
     </div>
     <label class="schalter"><span>Messwerte mitschreiben</span><input type="checkbox" id="mw" role="switch"></label>
-    <label class="schalter"><span>Aufnahme an <small>(Video, Mikro, Ansagen)</small></span><input type="checkbox" id="rec" role="switch"></label>
+    <label class="schalter"><span>Video aufnehmen <small>(Video, Mikro, Ansagen zum Teilen)</small></span><input type="checkbox" id="rec" role="switch"></label>
     <label class="schalter"><span>Reiter-Kürzel <small>(kein Name)</small></span><input type="text" id="kz" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
     </div>
   </div>
@@ -237,6 +238,6 @@ html,body{height:100dvh}
   </div>
 </div>
 
-<script type="module" src="app.js?v=2.0.11"></script>
+<script type="module" src="app.js?v=2.0.12"></script>
 </body>
 </html>
