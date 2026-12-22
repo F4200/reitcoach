@@ -82,7 +82,7 @@ input[type=file]{display:none}
 :focus-visible{outline:3px solid var(--blue);outline-offset:2px}
 #kz{width:104px;min-height:40px;font:inherit;font-size:17px;border-radius:8px;border:1px solid #555;background:#222;color:var(--ink);padding:0 10px}
 .dlg{position:fixed;inset:0;background:#000c;display:grid;place-items:center;padding:16px;z-index:6}
-.dlg[hidden],#hinweis[hidden],#rec-an[hidden],.rb-b[hidden],.rb-l[hidden]{display:none}
+.dlg[hidden],#hinweis[hidden],#rec-an[hidden],.rb-b[hidden],.rb-l[hidden],.rb-f[hidden]{display:none}
 .dlg .box{background:#222;border:1px solid #555;border-radius:12px;padding:16px;max-width:480px;width:100%;max-height:100%;overflow:auto}
 .rb-b,.rb-e{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 #rec-box:not(:empty){border:2px solid var(--sand,#c9a96e);border-radius:12px;padding:8px 12px;margin:8px 0 14px}
@@ -231,13 +231,10 @@ html,body{height:100dvh}
   <div id="rec-box"></div>
   <div id="rep"></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap">
-    <button id="dl" class="main">Bericht herunterladen</button>
-    <button id="copy">Bericht kopieren</button>
-    <button id="share">Bericht teilen</button>
     <button id="again">Neue Einheit</button>
   </div>
 </div>
 
-<script type="module" src="app.js?v=2.0.12"></script>
+<script type="module" src="app.js?v=2.0.13"></script>
 </body>
 </html>

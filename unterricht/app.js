@@ -1,6 +1,6 @@
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.mjs';
-import { Coach, S, RULES, Lektion, Bildpruefung, BILD } from './core.js?v=2.0.12';
-import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern } from './aufnahme.js?v=2.0.12';
+import { Coach, S, RULES, Lektion, Bildpruefung, BILD } from './core.js?v=2.0.13';
+import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern, benennen, einheitName } from './aufnahme.js?v=2.0.13';
 
 const $ = id => document.getElementById(id);
 const vid = $('vid'), ov = $('ov'), ctx = ov.getContext('2d');
@@ -15,7 +15,7 @@ $('mw').checked = !!OPT.mw; $('rec').checked = !!OPT.rec; $('kz').value = OPT.re
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
 let seg, pose;
-const VERSION = 'v2.0.12-test';
+const VERSION = 'v2.0.13-test';
 let backend = 'CPU';
 const ladeHaupt = async () => {
   const opt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
@@ -214,6 +214,8 @@ let rec = null, recFehler = null, hinweisBis = 0;
 function hinweis(text, dauer = 6000) { const e = $('hinweis'); e.textContent = text; e.hidden = !text; hinweisBis = performance.now() + dauer; if (text && isFinite(dauer)) setTimeout(() => { if (performance.now() >= hinweisBis - 50) e.hidden = true; }, dauer); }
 // Haken beim Start (nur Mitschreiben): video = Video + Ton zum Teilen, messwerte = Messwerte + Diagnose je Sekunde
 let haken = { video: false, messwerte: false }, freigabe = null;
+let einheit = null; // { kennung, start_utc, name }: gemeinsamer Anfang aller Dateinamen dieser Einheit
+const einheitSetzen = kennung => { const id = rec?.id ?? Date.now(); einheit = { kennung, start_utc: new Date(id).toISOString(), name: einheitName(kennung, id) }; };
 const hakenText = h => 'Video ' + (h.video ? 'an' : 'aus') + ' · Messwerte ' + (h.messwerte ? 'an' : 'aus');
 function starteAufnahme(mitBild, kennung) {
   recFehler = null; if (!haken.video) return;
@@ -227,7 +229,7 @@ function starteAufnahme(mitBild, kennung) {
   A.takt = setInterval(() => A.bericht({ version: VERSION, summary: null, ansagen: log, ...(K ? { lektion: lessonData() } : {}), ...mwData(), ...zusatz(), fertig: false, sent: false }, false), 30000);
 }
 // Zusatzfelder im Bericht
-const zusatz = () => ({ reiter: OPT.reiter || null, lektion_id: K?.kennung || null, haken: { ...haken, text: hakenText(haken) }, kamera_oeffnen: kamLog, ...(freigabe ? { freigabe_nach_stopp: freigabe } : {}), ...(diag ? { diagnose: diagBericht() } : {}), ...(BP ? { bild: bildBericht() } : {}), ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
+const zusatz = () => ({ einheit, reiter: OPT.reiter || null, lektion_id: K?.kennung || null, haken: { ...haken, text: hakenText(haken) }, kamera_oeffnen: kamLog, ...(freigabe ? { freigabe_nach_stopp: freigabe } : {}), ...(diag ? { diagnose: diagBericht() } : {}), ...(BP ? { bild: bildBericht() } : {}), ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
 
 // ---------- Gemeinsame Bildprüfung (Logik: Bildpruefung in core.js): Ampel, Hinweis, Ansage, Pause der Lektion ----------
 // Ein Takt für alles: erst Einfrieren/Kamera-Neustart (kamPruefen), dann Pferd/Reiter. Stehendes Bild zählt als "nicht erkannt".
@@ -282,17 +284,18 @@ function bildAus(grund) {
   if (!K || !running) return; console.warn('Bilderkennung:', grund);
   BP?.nurAnzeige || (K.ohneBild = grund); BP = null; hinweis('Lektion läuft nur mit Ton: ' + grund, 10000); $('l-cam').textContent = 'Kamera: ohne Erkennung (nur Ton)'; bildAnzeige();
 }
+const ZAEHLWEISE = 'Beide Werte: Anteil der Sekunden, gleiche Zeit (ganze Einheit ohne Pausen von Hand). Eine Sekunde zählt, wenn in mindestens der Hälfte ihrer Bilder das Pferd (Pferd erkannt) bzw. Pferd und Reiter zusammen (Paar im Bild) erkannt sind. Paar ist nie größer als Pferd. Bis v2.0.12 anders gezählt, nicht direkt vergleichbar.';
 function bildBericht() {
   const abs = s => new Date(Date.now() + 1000 * (s - bildZeit())).toISOString(), r = x => +x.toFixed(1), jetzt = BP.ende ?? bildZeit();
-  return { nur_anzeige: BP.nurAnzeige, paar_prozent: BP.prozent(), geprueft_s: BP.sekunden, start_nach_s: BP.startBei === null ? null : r(BP.startBei - BP.t0),
-    ohne_bild: BP.luecken.map(l => ({ weg_seit_s: r(l.von), erkannt_weg_s: r(l.ab), wieder_da_s: l.bis === null ? null : r(l.bis), dauer_s: r((l.bis ?? jetzt) - l.ab), ...(vid.srcObject ? { von_utc: abs(l.ab) } : {}) })),
+  return { nur_anzeige: BP.nurAnzeige, pferd_prozent: BP.prozent('Pferd'), paar_prozent: BP.prozent('Paar'), geprueft_s: BP.sekunden, zaehlweise: ZAEHLWEISE, start_nach_s: BP.startBei === null ? null : r(BP.startBei - BP.t0),
+    ohne_bild: BP.luecken.filter(l => (l.bis ?? jetzt) - l.ab >= BILD.MIN_PAUSE_S).map(l => ({ weg_seit_s: r(l.von), erkannt_weg_s: r(l.ab), wieder_da_s: l.bis === null ? null : r(l.bis), dauer_s: r((l.bis ?? jetzt) - l.ab), ...(vid.srcObject ? { von_utc: abs(l.ab) } : {}) })),
     gesperrte_ansagen: { ...bildSperre, ...(K ? { hilfe: K.lek.gesperrt.hilfe, lob: K.lek.gesperrt.lob } : {}) }, bild_ansagen: bildLog,
-    erinnerungen_still: BP.still || 0, angehalten_5min: anhLog };
+    bild_ansagen_anzahl: BP.ansagen, bild_ansagen_unterdrueckt: BP.still, angehalten_5min: anhLog };
 }
 function bildRows() {
   if (!BP) return []; const b = bildBericht(), g = Object.entries(b.gesperrte_ansagen).filter(([, v]) => v), N = { lob: 'Lob', hilfe: 'Hilfe', korrektur: 'Korrektur', info: 'Gang/Info' };
-  return [['Pferd und Reiter im Bild', b.paar_prozent === null ? '–' : b.paar_prozent + ' % der Zeit'], ['Pausen ohne Bild', b.nur_anzeige ? 'aus (Kurztest)' : b.ohne_bild.length + (b.ohne_bild.length ? ' (' + b.ohne_bild.map(l => 'bei ' + mmss(l.erkannt_weg_s) + ', ' + Math.round(l.dauer_s) + ' s').join('; ') + ')' : '')],
-    ['Gesperrte Ansagen', g.length ? g.map(([k, v]) => N[k] + ' ' + v).join(' · ') : '0'], ['Bild-Erinnerungen still (nach 3 je Pause)', b.erinnerungen_still],
+  return [['Pausen ohne Bild', b.nur_anzeige ? 'aus (Kurztest)' : b.ohne_bild.length + (b.ohne_bild.length ? ' (' + b.ohne_bild.map(l => 'bei ' + mmss(l.erkannt_weg_s) + ', ' + Math.round(l.dauer_s) + ' s').join('; ') + ')' : '')],
+    ['Gesperrte Ansagen', g.length ? g.map(([k, v]) => N[k] + ' ' + v).join(' · ') : '0'], ['Bild-Ansagen (höchstens 1 je Pause)', b.bild_ansagen_anzahl + (b.bild_ansagen_unterdrueckt ? ' · in ' + b.bild_ansagen_unterdrueckt + ' Pausen keine (Abstand unter ' + BILD.ANSAGE_S + ' s)' : '')],
     ...(b.angehalten_5min.length ? [['Angehalten (5 min ohne Bild)', b.angehalten_5min.map(a => 'bei ' + mmss(a.s) + (a.bis_s === null ? '' : ' bis ' + mmss(a.bis_s))).join('; ')]] : [])];
 }
 
@@ -346,7 +349,7 @@ async function startSession(src) {
   coach = new Coach(FREQ[$('freq').value]); resetStats(); log = []; running = true; t0 = performance.now(); kam = null; recFehler = null; bildWeg(); diagStart();
   if (src === 'cam') { last = null; banner = null; kamStart(); starteAufnahme(true, 'frei'); }
   else if (echtzeit) { last = null; banner = null; starteAufnahme(true, 'datei'); }
-  bildStart(false);
+  einheitSetzen(src === 'cam' ? 'frei' : 'datei'); bildStart(false);
   vid.onended = () => stopSession();
   loop();
 }
@@ -470,9 +473,9 @@ function diagTick() {
   if (!diag || !running) return;
   const w = performance.now(), dt = (w - diag.letzt) / 1000, spaet = dt > 1.5; diag.letzt = w;
   const a = rec?.letzte || null, erk = +(diag.erk / dt).toFixed(1); diag.erk = 0;
-  diag.rows.push([Math.floor((w - diag.p0) / 1000), erk, a ? a.aufnahme_bps ?? a.gemalt_bps : null, a ? a.kbit_s : null, document.visibilityState, wakeZustand(), document.hidden || spaet ? 'ja' : 'nein', BP ? (BP.paar ? 1 : 0) : null, a ? a.teil : null]);
+  diag.rows.push([Math.floor((w - diag.p0) / 1000), erk, a ? a.aufnahme_bps ?? a.gemalt_bps : null, a ? a.kbit_s : null, document.visibilityState, wakeZustand(), document.hidden || spaet ? 'ja' : 'nein', BP ? (BP.echtPaar ? 1 : 0) : null, a ? a.teil : null]);
   if (wakeZustand() === 'aus' && !document.hidden && w - (diag.wakeW || 0) > 10000) { diag.wakeW = w; wakeAn('erneut'); }
-  // v2.0.12: Erkennung mit Aufnahme 20 s lang im Mittel unter 3 B/s: Aufnahme eine Stufe weniger Bilder/s (15 -> 10 -> 6), frühestens nach 25 s, dann alle 20 s prüfen
+  // v2.0.12: Erkennung mit Aufnahme 20 s lang im Mittel unter 3 B/s: Aufnahme eine Stufe weniger Bilder/s (15 -> 10, nie tiefer), frühestens nach 25 s, dann alle 20 s prüfen
   if (rec && rec.art !== 'nur ton' && rec.letzte && diag.rows.length >= SENKEN.AB_S && diag.rows.length - (diag.senkS ?? -1e9) >= SENKEN.FENSTER_S) {
     const z = diag.rows.slice(-SENKEN.FENSTER_S).filter(x => x[1] > 0 && x[6] === 'nein'), m = z.length >= SENKEN.MIN_S ? z.reduce((s, x) => s + x[1], 0) / z.length : 99;
     if (m < SENKEN.UNTER_BPS && rec.senken('Erkennung ' + m.toFixed(1) + ' B/s')) { diag.senkS = diag.rows.length; diagEreignis('Aufnahme gesenkt auf ' + rec.fps + ' B/s (Erkennung ' + m.toFixed(1) + ' B/s)'); }
@@ -511,8 +514,9 @@ function stopSession() {
   // Gang-Anteile bezogen auf ALLE ausgewerteten Bilder (vorher nur auf Bilder mit Gang: wenige Schritt-Bilder ergaben "Schritt 100 %")
   const gsum = Math.max(1, stats.frames), gunsicher = stats.frames - Object.values(stats.gait).reduce((s, v) => s + v, 0);
   const gangRows = !stats.frames ? [['Gang', '–']] : [...Object.entries(stats.gait).map(([g, v]) => ['Anteil ' + g, Math.round(100 * v / gsum) + ' %']), ['Anteil unsicher (kein Gang)', Math.round(100 * gunsicher / gsum) + ' %']];
+  const anteil = p => stats.frames && p != null ? p + ' % der Zeit' : '–';
   const cnt = {}; log.filter(l => l.kind === 'c').forEach(l => cnt[l.text] = (cnt[l.text] || 0) + 1);
-  const rows = [['Dauer', mins + ' min'], ['Haken', hakenText(haken)], ['Pferd erkannt', stats.frames ? Math.round(100 * stats.horse / stats.frames) + ' %' : '–'], ['Nase zur Senkrechten (Mittel)', med + '°'], ['Anteil hinter der Senkrechten', behind === null ? '–' : behind + ' %'],
+  const rows = [['Dauer', mins + ' min'], ['Haken', hakenText(haken)], ['Pferd erkannt', anteil(bRep.bild?.pferd_prozent)], ['Paar im Bild (Pferd und Reiter)', anteil(bRep.bild?.paar_prozent)], ['Nase zur Senkrechten (Mittel)', med + '°'], ['Anteil hinter der Senkrechten', behind === null ? '–' : behind + ' %'],
   ...gangRows, ['Ansagen gesamt', log.length], ['davon Korrekturen', log.filter(l => l.kind === 'c').length], ['davon Lob', log.filter(l => l.kind === 'p').length]];
   // Fehleranteile je Bereich, Punktzahl, Schwerpunkte
   const share = {}; for (const c in CAT) if ((stats.seen[c] || 0) > 10) share[c] = Math.round(100 * (stats.fault[c] || 0) / stats.seen[c]);
@@ -533,7 +537,7 @@ function stopSession() {
   if (kam?.ereignisse.length) rows.push(['Kamerabild eingefroren', kam.ereignisse.length + '× · Neustarts ' + kam.neustarts]);
   const behindRow = rows.find(r => r[0] === 'Anteil hinter der Senkrechten'); if (behindRow && behind !== null) behindRow[1] += trend(behind, prev?.behind, 'down');
   $('rep').innerHTML = '<table>' + rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('') + '</table>' +
-    '<h3>Schwerpunkte fürs nächste Mal</h3>' + (worst.length ? '<table>' + worst.map(([c, v]) => `<tr><td><b>${CAT[c][0]}</b> (${v} % der Zeit)<br>${CAT[c][1]}</td></tr>`).join('') + '</table>' : '<p>Keine deutlichen Schwächen erkannt.</p>') +
+    (bRep.bild ? '<p><small>' + ZAEHLWEISE + '</small></p>' : '') + '<h3>Schwerpunkte fürs nächste Mal</h3>' + (worst.length ? '<table>' + worst.map(([c, v]) => `<tr><td><b>${CAT[c][0]}</b> (${v} % der Zeit)<br>${CAT[c][1]}</td></tr>`).join('') + '</table>' : '<p>Keine deutlichen Schwächen erkannt.</p>') +
     (good.length ? '<h3>Das lief gut</h3><p>' + good.join(', ') + '</p>' : '') +
     '<h3>Anteil der Zeit mit Fehler je Bereich</h3><table>' + Object.entries(share).map(([c, v]) => `<tr><td>${CAT[c][0]}</td><td>${v} %${trend(v, prev?.share?.[c], 'down')}</td></tr>`).join('') + '</table>' +
     '<h3>Häufigste Korrekturen</h3><table>' + Object.entries(cnt).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<tr><td>${k}</td><td>${v}×</td></tr>`).join('') + '</table>' +
@@ -549,40 +553,52 @@ function stopSession() {
   $('rec-box').innerHTML = '';
   if (A) { // Aufnahme fertig schreiben, dann Endstand in den Bericht
     // Teilen-Knopf sofort sichtbar (groß, oben im Bericht); aktiv, sobald die Dateien bereitliegen
-    $('rec-box').innerHTML = '<p class="rb-t">Aufnahme wird gesichert …</p><div class="rb-b"><button class="main rb-s" disabled>Video + Bericht teilen</button></div>';
+    $('rec-box').innerHTML = '<p class="rb-t">Aufnahme wird gesichert …</p><div class="rb-b"><button class="main rb-s" disabled>Einheit senden</button></div>';
     aFertig.catch(e => A.merke(e.message)).then(async () => {
       mikroZu(); cur.aufnahme = A.info(); teilHtml(cur.aufnahme); cur.bericht = $('rep').innerText; store(LK, cur); await A.bericht(cur, true);
-      if (lastData === cur) aufnahmeBox($('rec-box'), { kopf: A.kopf, teile: await A.dateien(), json: () => { cur.bericht = $('rep').innerText || cur.bericht; return cur; } });
-      if (!isL) sendData(cur, true).catch(() => { });
+      if (lastData === cur) einheitBox($('rec-box'), { kopf: A.kopf, teile: benennen(await A.dateien(), A.kennung), json: () => { cur.bericht = $('rep').innerText || cur.bericht; return cur; } });
     });
-  } else if (!isL) setTimeout(() => { sendData(cur, true).catch(() => { }); }, 300);
-  $('dl-info').textContent = isL ? 'Bericht im Browser zwischengespeichert. Bitte jetzt herunterladen.' : '';
+  } else einheitBox($('rec-box'), { kopf: null, teile: [], json: () => { cur.bericht = $('rep').innerText || cur.bericht; return cur; } });
+  $('dl-info').textContent = 'Einheit ist auf dem Handy gesichert. Bitte jetzt senden.';
   $('report').style.display = 'block'; try { scrollTo(0, 0); } catch { } $('panel').hidden = true; $('bar').hidden = true; $('lmbar').hidden = true; $('lpanel').hidden = true; $('lbar').hidden = true; $('cd').hidden = true; document.body.classList.remove('lek');
 }
-// Aufnahme teilen / löschen. Dateien liegen schon bereit, damit das Teilen-Fenster direkt im Fingertipp aufgeht (iOS)
+// Einheit senden (Bericht + alle Videos zusammen) / Aufnahme löschen. Dateien liegen schon bereit, damit das Teilen-Fenster direkt im Fingertipp aufgeht (iOS)
 const mb = b => (b / 1e6).toFixed(b < 1e7 ? 1 : 0) + ' MB';
-const berichtName = d => 'reitcoach_' + (d.lektion ? d.lektion.kennung + '_' : '') + (d.summary?.d || d.lektion?.start_utc?.slice(0, 16) || 'bericht').replace(/[: T]/g, '-') + '.json';
-function aufnahmeBox(el, { kopf, teile, json, immerLoeschen, fertig }) {
-  el.innerHTML = '<p class="rb-t"></p><div class="rb-b"><button class="main rb-s">Video + Bericht teilen</button><button class="rb-l">Aufnahme löschen</button></div><div class="rb-e"></div>';
-  const q = c => el.querySelector(c), text = t => q('.rb-t').textContent = t, files = teile.map(alsDatei);
-  const gr = files.length + (files.length === 1 ? ' Teilstück, ' : ' Teilstücke, ') + mb(files.reduce((s, f) => s + f.size, 0));
-  if (!files.length) { text('Keine Aufnahme gespeichert.'); q('.rb-b').hidden = true; return; }
-  text('Aufnahme: ' + gr + '. Nichts wird automatisch gesendet.'); q('.rb-l').hidden = !immerLoeschen && !kopf.geteilt;
-  const geteilt = t => { kopf.geteilt = true; kopfSpeichern(kopf).catch(() => { }); text(t); q('.rb-l').hidden = false; };
-  q('.rb-s').onclick = async () => {
-    const d = json();
-    try { if (await teilen(files, d, berichtName(d))) { markSent(d); geteilt('Geteilt (' + gr + '). Wenn alles angekommen ist: Aufnahme löschen.'); } else text('Teilen abgebrochen. Aufnahme bleibt gespeichert.'); }
-    catch (e) { // z. B. zu groß: einzeln speichern
-      text('Teilen hat nicht geklappt (' + (e.message || e.name) + '). Bitte nochmal tippen oder einzeln speichern:'); q('.rb-e').innerHTML = '';
-      const knopf = (t, f) => { const b = document.createElement('button'); b.textContent = t; b.onclick = f; q('.rb-e').append(b); };
-      files.forEach((f, i) => knopf('Teil ' + (i + 1) + ' speichern', () => { speichern(f); q('.rb-l').hidden = false; })); knopf('Bericht speichern', () => download(json()));
-    }
+const berichtName = d => (d.einheit?.name || 'reitcoach_' + (d.lektion ? d.lektion.kennung + '_' : '') + (d.summary?.d || d.lektion?.start_utc?.slice(0, 16) || 'bericht').replace(/[: T]/g, '-')) + '_Bericht.json';
+const uhrzeit = ms => { const d = new Date(ms), heute = d.toDateString() === new Date().toDateString(); return (heute ? '' : d.toLocaleDateString('de-DE') + ', ') + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr'; };
+// kopf: gesicherte Aufnahme (null = Einheit ohne Video). Gesendet-Zeiten stehen im Kopf der Aufnahme bzw. im Bericht.
+function einheitBox(el, { kopf, teile, json, immerLoeschen, fertig }) {
+  el.innerHTML = '<p class="rb-t"></p><div class="rb-b"><button class="main rb-s">Einheit senden</button><button class="rb-l">Aufnahme löschen</button></div><div class="rb-f rb-b" hidden><button class="rb-ja">Ja, noch einmal senden</button><button class="rb-nein">Nein</button></div><div class="rb-e"></div>';
+  const q = c => el.querySelector(c), text = t => q('.rb-t').textContent = t, files = teile.map(alsDatei), n = files.length;
+  const inhalt = 'Bericht' + (n ? ' + ' + n + (n === 1 ? ' Video, ' : ' Videos, ') + mb(files.reduce((s, f) => s + f.size, 0)) : ' (ohne Video)');
+  const zeiten = () => (kopf || json()).gesendet || [], letzte = () => zeiten().slice(-1)[0];
+  const zeig = () => {
+    const g = letzte(); if (g && el.id === 'rec-box') $('dl-info').textContent = ''; q('.rb-f').hidden = true; q('.rb-s').textContent = g ? 'Erneut senden' : 'Einheit senden'; q('.rb-s').classList.toggle('main', !g);
+    q('.rb-l').hidden = !n || (!immerLoeschen && !g); text(g ? 'Gesendet um ' + uhrzeit(g) + ' (' + inhalt + ').' + (n ? ' Wenn alles angekommen ist: Aufnahme löschen.' : '') : inhalt + '. Nichts wird automatisch gesendet.');
   };
+  let laeuft = false;
+  const senden = async () => {
+    if (laeuft) return; laeuft = true; q('.rb-s').disabled = q('.rb-ja').disabled = true; q('.rb-e').innerHTML = '';
+    const d = json();
+    try {
+      if (await teilen(files, d, berichtName(d))) { const z = [...zeiten(), Date.now()]; if (kopf) { kopf.gesendet = z; kopf.geteilt = true; kopfSpeichern(kopf).catch(() => { }); } d.gesendet = z; markSent(d); zeig(); }
+      else { zeig(); if (!letzte()) text('Senden abgebrochen. Die Einheit bleibt gespeichert.'); }
+    } catch (e) { // z. B. zu groß: einzeln speichern
+      zeig(); text('Senden hat nicht geklappt (' + (e.message || e.name) + '). Bitte nochmal tippen oder einzeln speichern:');
+      const knopf = (t, f) => { const b = document.createElement('button'); b.textContent = t; b.onclick = f; q('.rb-e').append(b); };
+      files.forEach((f, i) => knopf('Teil ' + (i + 1) + ' von ' + n + ' speichern', () => { speichern(f); q('.rb-l').hidden = false; })); knopf('Bericht speichern', () => download(json()));
+    }
+    laeuft = false; q('.rb-s').disabled = q('.rb-ja').disabled = false;
+  };
+  // Rückfrage in der Seite statt confirm(): "Ja" ist ein eigener Fingertipp, sonst sperrt iOS das Teilen-Fenster
+  q('.rb-s').onclick = () => { if (!letzte()) return senden(); q('.rb-f').hidden = false; text('Schon gesendet um ' + uhrzeit(letzte()) + '. Wirklich noch einmal senden?'); };
+  q('.rb-ja').onclick = senden; q('.rb-nein').onclick = zeig;
   q('.rb-l').onclick = async () => {
-    if (!confirm(kopf.geteilt ? 'Aufnahme vom Handy löschen?' : 'Aufnahme wurde noch nicht geteilt. Wirklich löschen?')) return;
+    if (!confirm(letzte() ? 'Aufnahme vom Handy löschen?' : 'Einheit wurde noch nicht gesendet. Aufnahme wirklich löschen?')) return;
     try { await loeschen(kopf.id); } catch (e) { text('Löschen fehlgeschlagen: ' + e.message); return; }
     el.innerHTML = '<p>Aufnahme gelöscht.</p>'; fertig?.();
   };
+  zeig();
 }
 // Beim Öffnen der Seite: liegt noch eine Aufnahme im Browser (Absturz, neu geladen, nicht gelöscht)?
 // vorStart: vor dem nächsten Start nur ungeteilte Aufnahmen zeigen ("Später" startet trotzdem)
@@ -593,26 +609,18 @@ async function zeigeFunde(vorStart) {
     if (running || (K && !vorStart) || $('start').style.display === 'none') return;
     const wann = new Date(kopf.id).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' });
     const b = kopf.bericht || { version: kopf.version, reiter: kopf.reiter || null, lektion_id: kopf.lektion_id, ansagen: [] };
-    const d = { ...b, aufnahme: { ...(b.aufnahme || {}), abgebrochen: kopf.status !== 'fertig', gesamtgroesse_bytes: teile.reduce((s, t) => s + t.groesse_bytes, 0), teilstuecke: teile.map(({ id, blob, ...x }) => x) } };
-    $('fund-t').textContent = 'Aufnahme von ' + wann + ' gefunden' + (kopf.geteilt ? ' (schon geteilt)' : '') + ' – teilen oder verwerfen';
-    const spaeter = await new Promise(res => { aufnahmeBox($('fund-b'), { kopf, teile, json: () => d, immerLoeschen: true, fertig: () => res(false) }); const l = $('fund-b').querySelector('.rb-l'); if (l) l.textContent = 'Verwerfen'; $('fund-x').onclick = () => res(true); $('fund').hidden = false; });
+    const benannt = benennen(teile, kopf.kennung), d = { ...b, einheit: b.einheit || { kennung: kopf.kennung, start_utc: kopf.start_utc, name: einheitName(kopf.kennung, kopf.id) }, aufnahme: { ...(b.aufnahme || {}), abgebrochen: kopf.status !== 'fertig', gesamtgroesse_bytes: teile.reduce((s, t) => s + t.groesse_bytes, 0), teilstuecke: benannt.map(({ id, blob, ...x }) => x) } };
+    $('fund-t').textContent = 'Aufnahme von ' + wann + ' gefunden' + (kopf.geteilt ? ' (schon gesendet)' : '') + ' – senden oder verwerfen';
+    const spaeter = await new Promise(res => { einheitBox($('fund-b'), { kopf, teile: benannt, json: () => d, immerLoeschen: true, fertig: () => res(false) }); const l = $('fund-b').querySelector('.rb-l'); if (l) l.textContent = 'Verwerfen'; $('fund-x').onclick = () => res(true); $('fund').hidden = false; });
     $('fund').hidden = true; if (spaeter) return;
   }
 }
 let lastSum = null, lastHist = null, lastData = null;
-async function sendData(data, auto) {
-  const txt = data.bericht || '';
-  const name = 'reitcoach_' + (data.lektion ? data.lektion.kennung + '_' : '') + (data.summary?.d || 'bericht').replace(/[: ]/g, '-') + '.json';
-  const file = new File([JSON.stringify(data, null, 1)], name, { type: 'application/json' });
-  if (!auto) { try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Reitcoach-Bericht', text: txt.slice(0, 1500) }); markSent(data); return; } } catch (e) { if (e.name === 'AbortError') return; } }
-  const u = URL.createObjectURL(file), l = document.createElement('a'); l.href = u; l.download = name; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
-  if (!auto) markSent(data);
-}
-function markSent(data) { data.sent = true; const key = data.lektion ? 'rc_lek_last' : 'rc_u_last'; try { const d = JSON.parse(localStorage.getItem(key) || 'null'); if (d && d.summary?.d === data.summary?.d) { d.sent = true; localStorage.setItem(key, JSON.stringify(d)); } } catch { } }
+function markSent(data) { data.sent = true; const key = data.lektion ? 'rc_lek_last' : 'rc_u_last'; try { const d = JSON.parse(localStorage.getItem(key) || 'null'); if (d && d.summary?.d === data.summary?.d) { d.sent = true; d.gesendet = data.gesendet; localStorage.setItem(key, JSON.stringify(d)); } } catch { } }
 function store(key, d) { try { localStorage.setItem(key, JSON.stringify(d)); } catch { try { localStorage.setItem(key, JSON.stringify({ ...d, lernmodus: null, messwerte_je_s: null, gekuerzt: true })); } catch { try { localStorage.removeItem(key); } catch { } } } }
 // nur herunterladen (kein Teilen-Menü), danach als gespeichert markieren
 function download(data) {
-  const name = 'reitcoach_' + (data.lektion ? data.lektion.kennung + '_' : '') + (data.summary?.d || data.lektion?.start_utc?.slice(0, 16) || 'bericht').replace(/[: T]/g, '-') + '.json';
+  const name = berichtName(data);
   const u = URL.createObjectURL(new File([JSON.stringify(data, null, 1)], name, { type: 'application/json' })), l = document.createElement('a'); l.href = u; l.download = name; document.body.appendChild(l); l.click(); l.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
   markSent(data);
 }
@@ -633,13 +641,6 @@ async function checkUnsaved() {
     $('unsaved').hidden = true;
   }
 }
-async function shareReport() {
-  let d = lastData; if (!d) try { d = JSON.parse(localStorage.getItem('rc_u_last') || 'null'); } catch { }
-  if (!d) d = { version: VERSION, summary: lastSum, bericht: $('rep').innerText, ansagen: log, lernmodus: learn };
-  else { d.summary = lastSum || d.summary; d.bericht = $('rep').innerText || d.bericht; }
-  await sendData(d, false);
-}
-
 // ---------- Unterrichtsmodus (Lektion) ----------
 // Zeit nach Uhr (performance.now), Pausen werden abgezogen. Zeitplan selbst steckt in core.js (Lektion), der Node-Test nutzt denselben Code.
 const LESSON_CATS = ['kopf', 'blick', 'oberkoerper', 'zuegel']; // Korrekturen im Unterricht
@@ -674,7 +675,7 @@ async function startLesson(file, kennung, ohneSperre = false) {
   // Countdown 5 s
   $('cd').hidden = false; for (let i = 5; i > 0; i--) { $('cd').textContent = i; await sleep(1000); } $('cd').hidden = true;
   running = true; t0 = performance.now(); echtzeit = false; diagStart();
-  last = null; banner = null; kamStart(); starteAufnahme(cam, kennung);
+  last = null; banner = null; kamStart(); starteAufnahme(cam, kennung); einheitSetzen(kennung);
   const k = K, meins = () => running && K === k;
   // Startprüfung: die Planuhr beginnt erst, wenn Pferd und Reiter erkannt sind. Kurztest zu Fuß und Lektion ohne Kamera beginnen sofort.
   k.wartet = cam && !ohneSperre;
@@ -707,7 +708,7 @@ function lessonTick() {
   if (K.paused && K.pauseArt === 'bild' && bildOk()) pauseEnde();
   if (!K.paused && BP && !BP.nurAnzeige && BP.zustand === 'weg' && (anh || !K.lek.frei(planT()))) bildPause(); // Wechsel von "frei" ins Training ohne Bild
   const t = planT();
-  if (K.phasen) { const w = Math.floor((performance.now() - t0) / 1000); if (w > K.wSek) { K.wSek = w; const p = phaseAt(t); if (p) { p.zeit_s++; if (BP?.paar) p.paar_s++; if (K.paused) p.pause_s++; } } }
+  if (K.phasen) { const w = Math.floor((performance.now() - t0) / 1000); if (w > K.wSek) { K.wSek = w; const p = phaseAt(t); if (p) { p.zeit_s++; if (!BP?.ruhe) { p.geprueft_s++; if (BP?.echtPaar) p.paar_s++; } if (K.paused) p.pause_s++; } } }
   if (!K.paused) {
     const e = K.lek.tick(t);
     if (e) { if (playBuf(KZ[e.code]) === null) tts(e.text); noteLesson(e); }
@@ -768,7 +769,7 @@ function saveDraft() { if (!K || !K.startPerf) return; store('rc_lek_last', { ve
 // Aufeinanderfolgende Abschnitte mit gleichem Teil bilden eine Phase. Zeit mit Paar im Bild zählt in Echtzeit (auch während Pausen).
 function phasenAus(lek) {
   if (!lek.segs.some(s => s.typ === 'frei')) return null;
-  const P = []; for (const s of lek.segs) { const teil = s.typ === 'frei' ? 'frei' : 'training', l = P[P.length - 1]; if (l && l.teil === teil && l.bis_s === s.start_s) l.bis_s = s.ende_s; else P.push({ nr: P.length + 1, teil, von_s: s.start_s, bis_s: s.ende_s, zeit_s: 0, paar_s: 0, pause_s: 0 }); }
+  const P = []; for (const s of lek.segs) { const teil = s.typ === 'frei' ? 'frei' : 'training', l = P[P.length - 1]; if (l && l.teil === teil && l.bis_s === s.start_s) l.bis_s = s.ende_s; else P.push({ nr: P.length + 1, teil, von_s: s.start_s, bis_s: s.ende_s, zeit_s: 0, geprueft_s: 0, paar_s: 0, pause_s: 0 }); }
   return P;
 }
 const phaseAt = t => K.phasen?.find(p => t >= p.von_s && t < p.bis_s) || (t >= K.lek.end ? K.phasen?.[K.phasen.length - 1] : K.phasen?.[0]);
@@ -780,14 +781,14 @@ function phasenBericht() {
     const ok = gs.filter(g => g[2] && g[1] && g[1] !== 'frei');
     return { nr: p.nr, teil: p.teil, von_s: p.von_s, bis_s: p.bis_s, ansagen: an.length, feste: n('fest'), hilfen: n('hilfe'), korrekturen: n('korrektur'), lob: n('lob'), max_ansagen_60s: mx,
       gang_s: gang, gang_passt_prozent: p.teil === 'training' && ok.length ? Math.round(100 * ok.filter(g => g[1] === g[2]).length / ok.length) : null,
-      zeit_s: p.zeit_s, paar_s: p.paar_s, paar_prozent: p.zeit_s ? Math.round(100 * p.paar_s / p.zeit_s) : null, pause_s: p.pause_s };
+      zeit_s: p.zeit_s, geprueft_s: p.geprueft_s, paar_s: p.paar_s, paar_prozent: p.geprueft_s ? Math.round(100 * p.paar_s / p.geprueft_s) : null, pause_s: p.pause_s };
   });
 }
 function phasenHtml(L) {
   if (!L.phasen) return '';
   const g = x => Object.entries(x).map(([k, v]) => k + ' ' + mmss(v)).join(', ') || '–';
   return '<h3>Phasen (frei / Training)</h3><table><tr><td>Phase</td><td>Korrekturen · Lob · Hilfen · fest · max/60 s</td><td>Gang (erkannt)</td><td>Paar im Bild</td></tr>' +
-    L.phasen.map(p => `<tr><td>${p.nr}. ${p.teil === 'frei' ? 'frei' : 'Training'} ${mmss(p.von_s)}–${mmss(p.bis_s)}</td><td>${p.korrekturen} · ${p.lob} · ${p.hilfen} · ${p.feste} · ${p.max_ansagen_60s}</td><td>${g(p.gang_s)}${p.gang_passt_prozent === null ? '' : ' (passt ' + p.gang_passt_prozent + ' %)'}</td><td>${p.paar_prozent === null ? '–' : p.paar_prozent + ' % von ' + mmss(p.zeit_s)}</td></tr>`).join('') + '</table>';
+    L.phasen.map(p => `<tr><td>${p.nr}. ${p.teil === 'frei' ? 'frei' : 'Training'} ${mmss(p.von_s)}–${mmss(p.bis_s)}</td><td>${p.korrekturen} · ${p.lob} · ${p.hilfen} · ${p.feste} · ${p.max_ansagen_60s}</td><td>${g(p.gang_s)}${p.gang_passt_prozent === null ? '' : ' (passt ' + p.gang_passt_prozent + ' %)'}</td><td>${p.paar_prozent === null ? '–' : p.paar_prozent + ' % von ' + mmss(p.geprueft_s)}</td></tr>`).join('') + '</table>';
 }
 function lessonRows() {
   const L = lessonData(), n = k => L.ansagen.filter(a => a.art === k).length;
@@ -802,10 +803,6 @@ function lessonHtml() {
     '<h3>Alle Ansagen</h3><table>' + L.ansagen.map(a => `<tr><td>${a.code || ''} · ${a.text} <small>(${a.art}${a.teil ? ', ' + a.teil : ''})</small></td><td>${mmss(a.s)}</td></tr>`).join('') + '</table>' +
     (L.pausen.length ? '<h3>Pausen</h3><table>' + L.pausen.map(p => `<tr><td>bei ${mmss(p.t)}${p.art === 'bild' ? ' (kein Bild)' : ''}</td><td>${(p.von || '').slice(11, 19)}–${(p.bis || '').slice(11, 19)} UTC</td></tr>`).join('') + '</table>' : '');
 }
-function downloadReport() {
-  let d = lastData; if (!d) try { d = JSON.parse(localStorage.getItem('rc_lek_last') || localStorage.getItem('rc_u_last') || 'null'); } catch { }
-  if (!d) return; d.bericht = $('rep').innerText || d.bericht; download(d); $('dl-info').textContent = 'Heruntergeladen.';
-}
 addEventListener('pagehide', () => { if (K && running) saveDraft(); });
 
 // ---------- Bedienung ----------
@@ -815,15 +812,13 @@ $('file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; K 
 $('stop').onclick = stopSession;
 $('lm').onclick = () => { learnOn = !learnOn; $('lm').textContent = learnOn ? 'Lernmodus an' : 'Lernmodus'; $('lmbar').hidden = !learnOn; };
 for (const [id, label] of [['lm-ok', 'korrekt'], ['lm-push', 'drückt raus'], ['lm-behind', 'dahinter'], ['lm-flick', 'flackert']]) $(id).onclick = () => mark(label);
-$('share').onclick = shareReport;
 $('mute').onclick = () => { muted = !muted; $('mute').textContent = muted ? 'Ton aus' : 'Ton an'; if (muted) speechSynthesis.cancel(); };
 $('freq').onchange = () => Object.assign(coach.opt, FREQ[$('freq').value]);
 $('test').onclick = () => { unlock(); speak('Hand vor, Nase raus.'); };
 document.addEventListener('visibilitychange', () => { diagEreignis(document.visibilityState); if (document.hidden) { if (K && running) saveDraft(); rec?.anhalten(); return; } if (actx) actx.resume(); rec?.fortsetzen(); if (running) wakeAn('sichtbar'); });
 $('go-lek').onclick = () => { unlock(true); btStart(); wakeAn('tipp'); startLesson(lektion().datei, lektion().id).catch(e => { btStop(); status('Fehler: ' + e.message); }); };
 $('go-kurz').onclick = () => { unlock(true); btStart(); startLesson('lektion_kurz.json', 'lektion1-kurz', true).catch(e => { btStop(); status('Fehler: ' + e.message); }); };
-$('pause').onclick = pauseLesson; $('weiter').onclick = resumeLesson; $('ende').onclick = endLesson; $('dl').onclick = downloadReport;
-$('copy').onclick = () => navigator.clipboard?.writeText($('rep').innerText).catch(() => { });
+$('pause').onclick = pauseLesson; $('weiter').onclick = resumeLesson; $('ende').onclick = endLesson;
 $('again').onclick = () => { K = null; lastData = null; $('report').style.display = 'none'; $('start').style.display = 'grid'; status('Bereit.'); zeigeFunde(); };
 $('mw').onchange = $('kz').onchange = optSpeichern;
 $('rec').onchange = () => { optSpeichern(); erkennungNeu(); };

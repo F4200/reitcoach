@@ -322,9 +322,9 @@ export class Coach {
 export const BILD = {
   START_S: 3,       // so lange muss das Paar erkannt sein, bevor es losgeht
   WEG_S: 5,         // länger nicht erkannt -> "weg" (Lektion pausiert)
-  WIEDER_S: 3,      // so lange wieder erkannt -> weiter
-  ERINNERN_S: 60,   // Erinnerung höchstens so oft
-  ERINNERN_MAX: 3,  // höchstens so viele Bild-Ansagen je Pause (die erste mitgezählt), danach still
+  WIEDER_S: 2,      // v2.0.13: so viele Sekunden hintereinander wieder erkannt -> weiter (gezählt ab Pausenbeginn)
+  MIN_PAUSE_S: 2,   // kürzere Pausen zählen nicht
+  ANSAGE_S: 15,     // Mindestabstand der Bild-Ansagen; dazu höchstens eine je Pause
   ANHALTEN_S: 300,  // so lange ohne Bild -> einmal "Lektion angehalten" (Bildschirm), Aufnahme pausiert
   WERT_S: 5,        // Lob nur mit Messwerten aus dieser Zeit
   ALT_S: 2,         // so lange gilt die letzte Auswertung, wenn kein neues Bild fertig wurde
@@ -340,7 +340,8 @@ export class Bildpruefung {
     this.sek = Math.floor(t); this.n = this.nP = this.nR = this.nB = 0; this.tPaar = null;
     this.pferd = this.reiter = this.paar = this.steht = false; this.teils = false;
     this.ok = 0; this.letztPaar = t; this.letztBild = -99; this.letztWert = -99; this.letztAnsage = null; this.tP = this.tR = this.tB = null;
-    this.sekunden = 0; this.sekPaar = 0; this.startBei = null; this.luecken = []; this.offen = null; this.erinnert = 0;
+    this.sekunden = 0; this.sekPferd = 0; this.sekPaar = 0; this.echtPferd = this.echtPaar = false; this.startBei = null; this.luecken = []; this.offen = null;
+    this.angesagt = false; this.ansagen = 0; this.still = 0; // Bild-Ansage in dieser Pause schon gesagt / Anzahl / unterdrückt (Abstand)
   }
   frame(t, r) {
     this.zu(t);
@@ -352,14 +353,18 @@ export class Bildpruefung {
     for (const s = Math.floor(t); this.sek < s; this.sek++) {
       // Halten: ein Treffer gilt bis HALTEN_S danach weiter. Gehaltene Sekunden zählen nicht für "wieder da" (ok), setzen es aber auch nicht zurück.
       const halt = x => x !== null && this.sek + 1 - x <= BILD.HALTEN_S;
+      // Statistik (v2.0.13): Pferd und Paar gleich gezählt: Sekunde zählt ab der Hälfte ihrer Bilder, ohne Halten. Sekunde ohne fertiges Bild: Wert davor gilt bis ALT_S.
+      if (this.steht) this.echtPferd = this.echtPaar = false;
+      else if (this.n) { this.echtPferd = this.nP / this.n >= BILD.ANTEIL; this.echtPaar = this.nB / this.n >= BILD.ANTEIL; }
+      else if (this.sek + 1 - this.letztBild > BILD.ALT_S) this.echtPferd = this.echtPaar = false;
       if (this.steht) { this.pferd = this.reiter = this.paar = this.teils = false; this.ok = 0; }
       else if (this.n) {
         const q = x => x / this.n >= BILD.ANTEIL, echt = q(this.nB);
         this.pferd = q(this.nP) || halt(this.tP); this.reiter = q(this.nR) || halt(this.tR); this.paar = echt || halt(this.tB); this.teils = !this.paar && this.nP > 0;
-        if (echt) { this.ok++; this.letztPaar = this.tPaar; } else if (!this.paar) this.ok = 0;
+        if (echt) { this.ok++; this.letztPaar = this.tPaar; } else if (!this.paar || this.zustand === 'weg') this.ok = 0; // in der Pause: Sekunden hintereinander
       } else if (this.sek + 1 - this.letztBild > BILD.ALT_S) { this.pferd = halt(this.tP); this.reiter = halt(this.tR); this.paar = halt(this.tB); this.teils = false; if (!this.paar) this.ok = 0; }
       this.n = this.nP = this.nR = this.nB = 0;
-      if (!this.ruhe) { this.sekunden++; if (this.paar) this.sekPaar++; }
+      if (!this.ruhe) { this.sekunden++; if (this.echtPferd) this.sekPferd++; if (this.echtPaar) this.sekPaar++; }
     }
   }
   // steht: seit wie vielen Sekunden das Kamerabild eingefroren ist (0 = läuft). Liefert { neu: 'da'|'weg'|null, ansage: [Kürzel] }
@@ -368,23 +373,24 @@ export class Bildpruefung {
     this.steht = !!steht; if (steht) { this.pferd = this.reiter = this.paar = this.teils = false; this.ok = 0; }
     this.zu(t);
     const e = { neu: null, ansage: [] }; if (this.nurAnzeige || this.ruhe) return e;
-    const sag = (...k) => { this.letztAnsage = t; if (this.erinnert++ < BILD.ERINNERN_MAX) e.ansage = k; else this.still = (this.still || 0) + 1; };
+    const frei = () => !this.angesagt && (this.letztAnsage === null || t - this.letztAnsage >= BILD.ANSAGE_S), sag = (...k) => { this.letztAnsage = t; this.angesagt = true; this.ansagen++; e.ansage = k; };
     if (this.zustand === 'da') {
       const wiederDa = !steht && this.n && this.nB / this.n >= BILD.ANTEIL; // laufende Sekunde zählt schon mit, sonst pausiert eine 4-s-Lücke
-      if (t - this.letztPaar > BILD.WEG_S && !wiederDa) { this.zustand = e.neu = 'weg'; this.offen = { von: this.letztPaar, ab: t, bis: null }; this.luecken.push(this.offen); if (steht) sag('B01'); else sag('B01', 'B02'); }
-    } else if (this.ok >= (this.zustand === 'start' ? BILD.START_S : BILD.WIEDER_S)) {
-      if (this.zustand === 'start') this.startBei = t; if (this.offen) { this.offen.bis = t; this.offen = null; } this.erinnert = 0;
+      if (t - this.letztPaar > BILD.WEG_S && !wiederDa) { this.zustand = e.neu = 'weg'; this.offen = { von: this.letztPaar, ab: t, bis: null }; this.luecken.push(this.offen);
+        this.ok = 0; this.angesagt = false; } // v2.0.13: alter Stand von ok beendete die Pause sofort wieder (0-s-Pausen)
+    } else if (this.zustand === 'start' ? this.ok >= BILD.START_S : this.ok >= BILD.WIEDER_S && t - this.offen.ab >= BILD.MIN_PAUSE_S) {
+      if (this.zustand === 'start') this.startBei = t; if (this.offen) { this.offen.bis = t; this.offen = null; if (!this.angesagt) this.still++; } this.angesagt = false;
       this.zustand = e.neu = 'da';
-    } else if (!this.ok) {
-      if (this.letztAnsage === null) { if (t - this.t0 >= BILD.WEG_S) sag('B01'); }
-      else if (t - this.letztAnsage >= BILD.ERINNERN_S) sag(steht ? 'B01' : 'B02'); // stehendes Bild: "Bitte zurück ins Bild" wäre falsch
     }
+    // Ansage: höchstens eine je Pause. War die letzte vor weniger als ANSAGE_S, kommt sie später, falls das Paar dann noch fehlt.
+    if (this.zustand === 'weg' && !this.ok && frei()) { if (steht) sag('B01'); else sag('B01', 'B02'); } // stehendes Bild: "Bitte zurück ins Bild" wäre falsch
+    else if (this.zustand === 'start' && !this.ok && t - this.t0 >= BILD.WEG_S && frei()) sag('B01');
     return e;
   }
   // Pause von Hand: keine Ansagen und keine Wechsel; danach beginnt die 5-s-Frist neu
   handPause(an, t) {
     this.zu(t); this.ruhe = an; if (this.offen) { this.offen.bis = t; this.offen = null; }
-    if (!an) { this.zustand = 'da'; this.letztPaar = t; this.erinnert = 0; }
+    if (!an) { this.zustand = 'da'; this.letztPaar = t; this.angesagt = false; }
   }
   darf(art, t) {
     if (this.nurAnzeige) return true;
@@ -393,7 +399,7 @@ export class Bildpruefung {
   }
   ampel() { return this.paar ? 'gruen' : this.pferd || this.reiter || this.teils ? 'gelb' : 'rot'; }
   text() { return 'Pferd ' + (this.pferd ? '✓' : '✗') + ' Reiter ' + (this.reiter ? '✓' : '✗'); }
-  prozent() { return this.sekunden ? Math.round(100 * this.sekPaar / this.sekunden) : null; }
+  prozent(was = 'Paar') { return this.sekunden ? Math.round(100 * this['sek' + was] / this.sekunden) : null; }
 }
 
 // ---------- Unterrichtsmodus: Zeitplan einer Lektion (ohne DOM, auch für den Node-Test) ----------
