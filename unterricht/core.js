@@ -14,6 +14,111 @@ export const GANG = {
   BEREICH: { Schritt: [[0.9, 1.1], [1.35, 2.2]], Trab: [[1.1, 1.45], [2.2, 3.0]], Galopp: [[1.45, 1.7]] }, // Hz
 };
 
+// ---------- v2.0.14: Gangregel „relativ zur Box“ (Messbericht 21.12.), Schwellen später Teil des Pferdeprofils ----------
+export const GANG_REL = {
+  AN: true,                  // false = alte Regel (Gipfel-Frequenzen, wie v2.0.13)
+  FENSTER_S: 6,              // Fenster über die letzten 6 s; das Ergebnis gilt für die Fenstermitte (3 s Verzug)
+  FS: 15,                    // Hz, gleichmäßige Neuabtastung (lineare Interpolation zwischen den Bildzeiten)
+  MITTEL_S: 1.5,             // gleitendes Mittel, zweimal abgezogen (Hochpass)
+  F_MIN: 0.7, F_MAX: 3.6, DF: 0.02, // Hz, Leistungsspektrum
+  BAND: { pl: [1.1, 1.45], pg: [1.45, 1.8], pt: [2.2, 3.0] }, // halber Trabtakt / Galoppsprung / Trabtakt
+  MIN_BPS: 9.5,              // darunter kein Gang („Bildrate zu niedrig“); 9,5 statt 10 wegen Messrauschen der Bildrate
+  BPS_15: 12.5,              // ab hier Schwellen für 15 B/s, sonst für 10 B/s
+  LUECKE_S: 2,               // Lücken bis 2 s werden überbrückt (interpoliert), längere teilen das Signal (nur der Teil danach zählt)
+  MIN_SIGNALE: 2,            // so viele Signale brauchen ein gültiges Spektrum
+  GLATT_K: 3, GLATT_M: 2,    // Glättung: neuer Gang, wenn er in GLATT_M der letzten GLATT_K Sekunden roh erkannt wurde (gewählt an 0–599 s)
+  HALTEN_S: 20,              // ohne Rohwert bleibt der Gang so lange, danach unsicher
+  SCHWELLE: {
+    10: { PL_TRAB: 0.4, PT_TRAB: 1.0, PG_MIN: 0.2, ASP_GALOPP: 0.09, ASP_RUHIG: 0.05 },
+    15: { PL_TRAB: 0.4, PT_TRAB: 1.5, PG_MIN: 0.2, ASP_GALOPP: 0.10, ASP_RUHIG: 0.05 },
+  },
+  // v2.0.14 Punkt 9 (offline an beiden Aufnahmen, Schwellen nur auf den Lernhälften gewählt): Galopp braucht den Sprungrhythmus der Box-Höhe
+  SPRUNG: {
+    AN: true,                // false = ohne Sprungrhythmus (wie oben allein)
+    LAG_S: [8, 11],          // Abtastschritte bei 15 Hz = 0,53–0,73 s = ein Galoppsprung
+    GALOPP_MIN: -0.2,        // Autokorrelation der Box-Höhe über einen Sprung: darunter kein Galopp (dann Schritt)
+    TRAB_ZU_GALOPP: 0.2,     // ab hier wird „Trab“ zu Galopp, wenn die Box-Form zugleich stark schwankt
+    TRAB_ZU_GALOPP_ASP: 0.11,
+  },
+};
+const REL_SIG = ['boxh', 'huefte', 'kopf', 'schulter', 'asp'];
+const REL_F = (() => { const f = []; for (let i = 0; GANG_REL.F_MIN + i * GANG_REL.DF < GANG_REL.F_MAX - 1e-9; i++) f.push(GANG_REL.F_MIN + i * GANG_REL.DF); return f; })();
+// Signale eines Bildes: Box-Höhe (log), Box-Form, Reiter-Punkte als Abstand zur Boxunterkante / Box-Höhe (unabhängig von Schwenk und Lage im Bild)
+export function relWerte(hb, rider, boxFrisch = true) {
+  const o = {}; if (!hb) return o;
+  const H = hb[3] - hb[1], W = hb[2] - hb[0]; if (!(H > 0)) return o;
+  if (boxFrisch) { o.boxh = Math.log(H); o.asp = W / H; }
+  if (rider) for (const [nm, ks] of [['huefte', [11, 12]], ['kopf', [0]], ['schulter', [5, 6]]]) {
+    let j = ks[0]; for (const k of ks) if (rider.kc[k] > rider.kc[j]) j = k;
+    if (rider.kc[j] > 0.4) o[nm] = (hb[3] - rider.kp[j][1]) / H;
+  }
+  return o;
+}
+// Bandleistung eines Signals: gleichmäßig abtasten, zweimal 1,5-s-Mittel abziehen, Hann, Leistung je Frequenz (Summe 1)
+function bandSpek(t, x) {
+  const fs = GANG_REL.FS, n = Math.floor((t[t.length - 1] - t[0]) * fs); if (n < 20) return null;
+  let u = new Float64Array(n); let j = 0;
+  for (let i = 0; i < n; i++) { const tt = t[0] + i / fs; while (j < t.length - 2 && t[j + 1] <= tt) j++; const a = t[j], b = t[j + 1]; u[i] = tt <= a ? x[j] : tt >= b ? x[j + 1] : x[j] + (x[j + 1] - x[j]) * (tt - a) / (b - a); }
+  const hw = Math.round(GANG_REL.MITTEL_S / 2 * fs);
+  for (let r = 0; r < 2; r++) { const v = new Float64Array(n); for (let i = 0; i < n; i++) { let s = 0, c = 0; for (let k = Math.max(0, i - hw); k <= Math.min(n - 1, i + hw); k++) { s += u[k]; c++; } v[i] = u[i] - s / c; } u = v; }
+  let akg = -1; // Sprungrhythmus: größte Autokorrelation über eine Galoppsprung-Dauer
+  for (let L = GANG_REL.SPRUNG.LAG_S[0]; L <= GANG_REL.SPRUNG.LAG_S[1]; L++) { let s = 0, a = 0, b = 0; for (let i = 0; i + L < n; i++) { s += u[i] * u[i + L]; a += u[i] * u[i]; b += u[i + L] * u[i + L]; } akg = Math.max(akg, s / Math.sqrt(a * b + 1e-12)); }
+  let m = 0; for (let i = 0; i < n; i++) m += u[i]; m /= n; let sd = 0; for (let i = 0; i < n; i++) sd += (u[i] - m) ** 2; sd = Math.sqrt(sd / n);
+  for (let i = 0; i < n; i++) u[i] *= n > 1 ? 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)) : 1;
+  const p = new Float64Array(REL_F.length); let sum = 0;
+  for (let q = 0; q < REL_F.length; q++) { let re = 0, im = 0; const w = 2 * Math.PI * REL_F[q] / fs; for (let i = 0; i < n; i++) { re += u[i] * Math.cos(w * i); im -= u[i] * Math.sin(w * i); } p[q] = re * re + im * im; sum += p[q]; }
+  for (let q = 0; q < p.length; q++) p[q] /= sum + 1e-12;
+  return { p, sd, akg };
+}
+// Gang aus dem Fenster: Bilder [{t, boxh, asp, huefte, kopf, schulter}] (alle ausgewerteten Bilder, auch ohne Treffer)
+export function gangRelativ(bilder, tEnde) {
+  const G = GANG_REL, von = tEnde - G.FENSTER_S, f = bilder.filter(b => b.t > von && b.t <= tEnde);
+  const bps = f.length / G.FENSTER_S, w = { rel: true, bps: +bps.toFixed(1) };
+  if (bps < G.MIN_BPS) return { gang: null, w, grund: 'Bildrate zu niedrig' };
+  const Ps = [];
+  for (const k of REL_SIG) {
+    let s = f.filter(b => b[k] !== undefined && b[k] !== null && isFinite(b[k]));
+    for (let i = s.length - 1; i > 0; i--) if (s[i].t - s[i - 1].t > G.LUECKE_S) { s = s.slice(i); break; } // längere Lücke: nur der Teil danach
+    if (s.length < 8) continue; const span = s[s.length - 1].t - s[0].t;
+    if (span < G.FENSTER_S * 0.6 || s.length / span < 2.5) continue;
+    const r = bandSpek(s.map(b => b.t), s.map(b => b[k])); if (r) { Ps.push(r.p); w['sd_' + k] = r.sd; if (k === 'boxh') w.sprung = r.akg; }
+  }
+  if (Ps.length < G.MIN_SIGNALE) return { gang: null, w, grund: 'zu wenig Signal' };
+  const P = REL_F.map((_, q) => Ps.reduce((s, p) => s + p[q], 0) / Ps.length);
+  let iM = 0; for (let q = 1; q < P.length; q++) if (P[q] > P[iM]) iM = q; w.f = +REL_F[iM].toFixed(2);
+  // wie im Messskript: Bandanteil bezogen auf Gleichverteilung über 2,9 Hz
+  for (const [nm, [a, b]] of Object.entries(G.BAND)) { let s = 0; for (let q = 0; q < P.length; q++) if (REL_F[q] >= a && REL_F[q] <= b) s += P[q]; w[nm] = s / ((b - a) / 2.9); }
+  const th = G.SCHWELLE[bps >= G.BPS_15 ? 15 : 10], asp = w.sd_asp ?? NaN; w.schwelle = bps >= G.BPS_15 ? 15 : 10;
+  let gang = null; const SP = G.SPRUNG;
+  if (w.pl >= th.PL_TRAB && w.pl >= w.pg) gang = 'Trab';
+  else if (w.pt >= th.PT_TRAB && w.pt >= w.pg) gang = 'Trab';
+  else if (w.pg >= th.PG_MIN) gang = asp >= th.ASP_GALOPP && (!SP.AN || (w.sprung ?? -1) >= SP.GALOPP_MIN) ? 'Galopp' : 'Schritt';
+  else if (asp < th.ASP_RUHIG) gang = 'Schritt';
+  if (SP.AN && gang === 'Trab' && (w.sprung ?? -1) >= SP.TRAB_ZU_GALOPP && asp >= SP.TRAB_ZU_GALOPP_ASP) gang = 'Galopp';
+  return { gang, w, grund: gang ? null : 'unklar' };
+}
+
+// Glättung für die neue Regel (die alte GangGlaettung mit 8–12 s Bestätigung kostet hier 15 Punkte, siehe Bericht v2.0.14)
+export class MehrheitGlaettung {
+  constructor() { this.gang = null; this.h = []; this.letzt = -99; }
+  step(t, roh) {
+    this.h.push(roh || null); if (this.h.length > GANG_REL.GLATT_K) this.h.shift();
+    if (roh) this.letzt = t;
+    const n = {}; for (const x of this.h) if (x) n[x] = (n[x] || 0) + 1;
+    for (const [g, k] of Object.entries(n)) if (k >= GANG_REL.GLATT_M && g !== this.gang) this.gang = g;
+    if (this.gang && t - this.letzt > GANG_REL.HALTEN_S) this.gang = null;
+    return this.gang;
+  }
+}
+
+// v2.0.14: Verfolgung und Bildrate
+export const VERFOLGUNG = {
+  SEG_JEDES: 3,        // Pferdebox nur jedes n-te Bild neu (dazwischen gehalten), Pose jedes Bild. Messung im Bericht v2.0.14 (2 = genauer, langsamer)
+  MISS_SUCHE: 2,       // 1. Fehlbild: Ausschnitt größer; ab so vielen Fehlbildern hintereinander: ganzes Bild absuchen (v2.0.13: 4)
+  RAND_X: 0.15, RAND_OBEN: 0.8, RAND_UNTEN: 0.08, // Ausschnitt um die Pferdebox (Anteil Boxbreite/-höhe)
+  RAND_VERLOREN: 0.6,  // nach einem Fehlbild je Seite so viel größer (Schwenk)
+};
+
 // ---------- Hilfen ----------
 const sigmoid = x => 1 / (1 + Math.exp(-x));
 const median = a => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); const m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
@@ -150,7 +255,7 @@ export function classifyGait(w) {
 }
 // passen genug Rohwerte zum Gang? (Halt hat keinen Rhythmus, dort entscheidet nur die Bewegungsgröße)
 export function gangPasst(g, w) {
-  if (g === 'Halt') return true;
+  if (g === 'Halt' || w.rel) return true; // neue Regel: Bänder sind schon geprüft
   return [w.asp_f, w.hip_f, w.head_f].filter(x => x !== undefined && GANG.BEREICH[g].some(([a, b]) => x >= a && x <= b)).length >= GANG.MIN_PASSEND;
 }
 // Glättung: aus den Rohgängen den bestätigten Gang machen (null = unsicher)
@@ -199,44 +304,46 @@ const pick = a => a[Math.floor(Math.random() * a.length)];
 
 export class Coach {
   constructor(opt = {}) { this.opt = Object.assign({ gapAny: 8, gapCat: 20, gapPraise: 16, maxPerMin: 5, gapCatSlow: 40 }, opt); this.reset(); }
-  reset() { this.hist = []; this.sig = []; this.last = {}; this.lastAny = -99; this.lastPraise = -99; this.glatt = new GangGlaettung(); this.gaitRaw = null; this.prevGait = null; this.baseF = []; this.track = null; this.miss = 0; this.gait = null; this.gw = null; this.lastGaitCalc = -99; this.baseG = {}; this.walkSince = undefined; this.walkSaid = false; this.lastWalk = undefined; this._lastG = null; this._kopfBad = false; this._fc = {}; this.said = []; }
+  reset() { this.hist = []; this.sig = []; this.last = {}; this.lastAny = -99; this.lastPraise = -99; this.glatt = new GangGlaettung(); this.gaitRaw = null; this.prevGait = null; this.baseF = []; this.track = null; this.miss = 0; this.gait = null; this.gw = null; this.lastGaitCalc = -99; this.baseG = {}; this.walkSince = undefined; this.walkSaid = false; this.lastWalk = undefined; this._lastG = null; this._kopfBad = false; this._fc = {}; this.said = []; this.relBilder = []; this.gangGrund = null; this.mehrheit = new MehrheitGlaettung(); }
 
   // getPatch(box) -> {data:Float32Array(3*S*S), sc, ox, oy} ; box in Bildkoordinaten oder null = ganzes Bild
   // run(name, data) -> Promise<{out0,out1}>
+  // v2.0.14: Pose jedes Bild im Ausschnitt, Pferdebox (seg) nur jedes VERFOLGUNG.SEG_JEDES-te Bild (dazwischen gehalten),
+  // Suche höchstens ein Modelllauf je Bild, verloren -> Ausschnitt größer, dann sofort ganzes Bild.
   async step(t, frameW, frameH, getPatch, run) {
-    const r = { t };
-    if (!this.track || this.miss > 3) {
-      // Suche: ganzes Bild, sonst überlappende Ausschnitte (kleines/fernes Pferd)
+    const r = { t }, V = VERFOLGUNG; this.nb = (this.nb || 0) + 1;
+    if (!this.track) {
+      // Suche: zuerst ganzes Bild, dann überlappende Ausschnitte (kleines/fernes Pferd), je Bild nur ein Lauf
       const s = Math.min(frameW, frameH), L = Math.max(frameW, frameH), tiles = [null];
       for (let o = 0; o + s <= L + 1; o += s / 2) tiles.push(frameW >= frameH ? [o, 0, o + s, s] : [0, o, s, o + s]);
-      this._ti = ((this._ti || 0) + 1) % tiles.length;
-      let found = null;
-      for (const tb of [tiles[0], tiles[this._ti || 1]]) {
-        const P0 = getPatch(tb); const o = await run('seg', P0.data); const h = decodeHorse(o.out0, o.out1);
-        if (h) { const off = tb || [0, 0]; found = h.box.map((v, i) => off[i % 2] + (v - (i % 2 ? P0.oy : P0.ox)) / P0.sc); break; }
-      }
-      if (!found) { this.track = null; this.hist.push(r); return this.after(r); }
-      this.track = found; this.miss = 0;
+      const tb = tiles[(this._ti || 0) % tiles.length]; this._ti = ((this._ti || 0) + 1) % tiles.length; r.suche = true;
+      const P0 = getPatch(tb); const o = await run('seg', P0.data); const h = decodeHorse(o.out0, o.out1);
+      if (!h) { this.hist.push(r); return this.after(r); }
+      const off = tb || [0, 0]; this.track = h.box.map((v, i) => off[i % 2] + (v - (i % 2 ? P0.oy : P0.ox)) / P0.sc); this.miss = 0; this._ti = 0; this.lastSeg = -99;
+      this.hist.push(r); return this.after(r);
     }
-    const tb = this.track, bw = tb[2] - tb[0], bh = tb[3] - tb[1];
-    const crop = [Math.max(0, tb[0] - 0.15 * bw), Math.max(0, tb[1] - 0.8 * bh), Math.min(frameW, tb[2] + 0.15 * bw), Math.min(frameH, tb[3] + 0.08 * bh)];
-    const P = getPatch(crop);
-    const os = await run('seg', P.data), op = await run('pose', P.data);
-    const h = decodeHorse(os.out0, os.out1);
-    if (!h) { this.miss++; this.hist.push(r); return this.after(r); }
+    const tb = this.track, bw = tb[2] - tb[0], bh = tb[3] - tb[1], g = this.miss ? V.RAND_VERLOREN : 0;
+    const crop = [Math.max(0, tb[0] - (V.RAND_X + g) * bw), Math.max(0, tb[1] - (V.RAND_OBEN + g) * bh), Math.min(frameW, tb[2] + (V.RAND_X + g) * bw), Math.min(frameH, tb[3] + (V.RAND_UNTEN + g) * bh)];
+    const P = getPatch(crop), segJetzt = this.miss > 0 || this.nb - (this.lastSeg ?? -99) >= V.SEG_JEDES;
+    const os = segJetzt ? await run('seg', P.data) : null, op = await run('pose', P.data);
     const toF = (x, y) => [crop[0] + (x - P.ox) / P.sc, crop[1] + (y - P.oy) / P.sc];
-    const hb = [...toF(h.box[0], h.box[1]), ...toF(h.box[2], h.box[3])];
-    this.track = hb; this.miss = 0; r.hb = hb; r.hconf = h.conf;
+    let hb, h = null;
+    if (segJetzt) {
+      h = decodeHorse(os.out0, os.out1);
+      if (!h) { if (++this.miss >= V.MISS_SUCHE) { this.track = null; this._ti = 0; } this.hist.push(r); return this.after(r); }
+      hb = [...toF(h.box[0], h.box[1]), ...toF(h.box[2], h.box[3])]; this.track = hb; this.miss = 0; this.lastSeg = this.nb; r.hconf = h.conf; r.segFrisch = true;
+    } else { hb = tb; r.segFrisch = false; }
+    r.hb = hb;
     const persons = decodePersons(op.out0).map(p => ({ ...p, box: [...toF(p.box[0], p.box[1]), ...toF(p.box[2], p.box[3])], kp: p.kp.map(q => toF(q[0], q[1])) }));
     const rd = pickRider(persons, hb); r.rider = rd;
     if (rd) {
       const fl = facingLeft(rd);
       if (fl !== null) {
         Object.assign(r, riderMetrics(rd, fl));
-        const g = headGeom(h.mask, fl);
-        if (g) { r.ang = g.ang; r.hy = g.hy; r.ny = g.ny; r.seg = [toF(...g.pa), toF(...g.pb)]; }
+        const gm = h ? headGeom(h.mask, fl) : null;
+        if (gm) { r.ang = gm.ang; r.hy = gm.hy; r.ny = gm.ny; r.seg = [toF(...gm.pa), toF(...gm.pb)]; }
       }
-      // Rhythmus-Signale
+      // Rhythmus-Signale der alten Regel (GANG_REL.AN = false)
       const c = rd.kc, k = rd.kp, H = hb[3] - hb[1], W = hb[2] - hb[0];
       if (c[11] > .4 || c[12] > .4) {
         const hip = c[11] >= c[12] ? k[11] : k[12];
@@ -260,8 +367,15 @@ export class Coach {
     const av = win.filter(x => x.ang !== undefined).map(x => x.ang); m.angsd = av.length >= 6 ? std(av) : null;
     m.flick = m.wjit !== null && m.angsd !== null ? (m.wjit > 0.11 && m.angsd > 14 ? 1 : 0) : null;
     r.m = m;
+    // v2.0.14: jedes ausgewertete Bild zählt (auch ohne Treffer), Fenster wird bei Verlust nicht zurückgesetzt
+    this.relBilder.push({ t, ...relWerte(r.hb, r.rider) }); // auch mit gehaltener Box (Messung v2.0.14: besser als Box-Signale nur aus frischen Bildern)
+    while (this.relBilder.length && this.relBilder[0].t <= t - GANG_REL.FENSTER_S - 1) this.relBilder.shift();
     // Gangart (jede Sekunde neu)
-    if (t - this.lastGaitCalc >= 1) {
+    if (GANG_REL.AN && t - this.lastGaitCalc >= 1) {
+      this.lastGaitCalc = t; const e = gangRelativ(this.relBilder, t);
+      this.gw = e.w; this.gaitRaw = e.gang; this.gangGrund = e.grund;
+      this.gait = this.mehrheit.step(t, this.gaitRaw);
+    } else if (!GANG_REL.AN && t - this.lastGaitCalc >= 1) {
       this.lastGaitCalc = t; this.gw = null; this.gaitRaw = null; const s = this.sig;
       if (s.length >= 10 && s[s.length - 1].t - s[0].t > 3.2 && s.length / (s[s.length - 1].t - s[0].t) >= 2.5) {
         const tt = s.map(x => x.t), w = {};
@@ -271,7 +385,7 @@ export class Coach {
       }
       this.gait = this.glatt.step(t, this.gaitRaw, this.gw);
     }
-    r.gait = this.gait; r.gaitRaw = this.gaitRaw;
+    r.gait = this.gait; r.gaitRaw = this.gaitRaw; r.gangGrund = this.gangGrund;
     // Ansage wählen
     let msg = null;
     if (this.t0 === undefined) this.t0 = t;
@@ -285,7 +399,7 @@ export class Coach {
     // Unterrichtsmodus (o.lesson): nur Korrekturen aus o.cats, nur wenn o.gate() es erlaubt; Gang wird weiter erkannt, aber nicht angesagt
     if (stable && stable === this.gaitRaw && stable !== this.prevGait && t - this.lastAny > 3 && t - (this.last.gait ?? -99) > 10) { this.last.gait = t; const first = this.prevGait === null; this.prevGait = stable; if (!first && !L) { const prev = this._lastG; msg = [prev && RANK[stable] < RANK[prev] && stable !== 'Halt' ? pick(DOWN_SAY) : pick(GAIT_SAY[stable]), 'info']; } this._lastG = stable; if (stable === 'Schritt' || stable === 'Halt') { this.walkSince = t; this.walkSaid = false; this.lastWalk = t; } }
     if (!msg && !L && this.gw && TEMPO[this.gait] && this.gaitRaw === this.gait && t - this.lastGaitCalc < 0.01) {
-      const g = this.gait, f = this.gw.asp_f; this.baseG = this.baseG || {}; const B = (this.baseG[g] = (this.baseG[g] || []).concat([f]).slice(-40)); const bf = median(B);
+      const g = this.gait, f = this.gw.asp_f ?? this.gw.f; this.baseG = this.baseG || {}; const B = (this.baseG[g] = (this.baseG[g] || []).concat([f]).slice(-40)); const bf = median(B);
       if (B.length > 15 && !capped && t - (this.last.tempo ?? -99) > o.gapCat && t - this.lastAny > o.gapAny) {
         if (f > bf * 1.08) { msg = [pick(TEMPO[g].fast), 'c']; this.last.tempo = t; }
         else if (f < bf * 0.92) { msg = [pick(TEMPO[g].slow), 'c']; this.last.tempo = t; }

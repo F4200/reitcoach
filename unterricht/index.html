@@ -5,6 +5,20 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>KI-Reitcoach · Unterricht</title>
+<script>
+// v2.0.14: Mehrkern-Rechnung braucht "cross-origin isolated". GitHub Pages setzt die nötigen Header nicht, das macht coi-sw.js.
+// Beim ersten Öffnen wird die Seite einmal neu geladen (nur in den ersten 4 s, nie während einer Einheit). Aus: ?threads=0
+(function () {
+  if (!('serviceWorker' in navigator)) return;
+  var aus = /[?&]threads=0/.test(location.search), t0 = Date.now();
+  if (aus) { navigator.serviceWorker.getRegistrations().then(function (rs) { rs.forEach(function (r) { var w = r.active || r.waiting || r.installing; if (w && /coi-sw\.js/.test(w.scriptURL)) r.unregister(); }); }); return; }
+  if (self.crossOriginIsolated) { try { sessionStorage.removeItem('rc_coi'); } catch (e) { } return; }
+  navigator.serviceWorker.register('coi-sw.js').then(function (reg) {
+    var neu = function () { try { if (sessionStorage.getItem('rc_coi') || Date.now() - t0 > 4000) return; sessionStorage.setItem('rc_coi', '1'); } catch (e) { return; } location.reload(); };
+    if (reg.active) neu(); else { var w = reg.installing || reg.waiting; if (w) w.addEventListener('statechange', function () { if (w.state === 'activated') neu(); }); }
+  }).catch(function () { });
+})();
+</script>
 <style>
 /* VOICE: ruhig, sachlich – ein Werkzeug für die Bande
    IDEA: Trainer-Klemmbrett über dem Live-Bild
@@ -87,6 +101,7 @@ input[type=file]{display:none}
 .rb-b,.rb-e{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 #rec-box:not(:empty){border:2px solid var(--sand,#c9a96e);border-radius:12px;padding:8px 12px;margin:8px 0 14px}
 #rec-box .rb-s{font-size:1.25em;padding:16px 20px;min-width:70%}
+#rec-box .rb-n{font-size:1.25em;padding:16px 20px;min-width:70%}
 #hinweis{position:absolute;left:50%;top:66%;transform:translate(-50%,-50%);max-width:70%;padding:10px 16px;border-radius:10px;background:#b8322ae6;font-size:18px;font-weight:700;text-align:center;z-index:2}
 #hinweis,#rec-an{pointer-events:none}
 #rec-an{position:absolute;left:calc(env(safe-area-inset-left) + 8px);top:60%;padding:2px 8px;border-radius:8px;background:#000a;color:#ff9a8f;font-size:13px;font-weight:700;z-index:2}
@@ -235,6 +250,6 @@ html,body{height:100dvh}
   </div>
 </div>
 
-<script type="module" src="app.js?v=2.0.13"></script>
+<script type="module" src="app.js?v=2.0.14"></script>
 </body>
 </html>

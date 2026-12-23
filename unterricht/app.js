@@ -1,6 +1,6 @@
 import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.mjs';
-import { Coach, S, RULES, Lektion, Bildpruefung, BILD } from './core.js?v=2.0.13';
-import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern, benennen, einheitName } from './aufnahme.js?v=2.0.13';
+import { Coach, S, RULES, Lektion, Bildpruefung, BILD, GANG_REL, VERFOLGUNG } from './core.js?v=2.0.14';
+import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern, benennen, einheitName } from './aufnahme.js?v=2.0.14';
 
 const $ = id => document.getElementById(id);
 const vid = $('vid'), ov = $('ov'), ctx = ov.getContext('2d');
@@ -13,9 +13,14 @@ $('mw').checked = !!OPT.mw; $('rec').checked = !!OPT.rec; $('kz').value = OPT.re
 
 // ---------- Modelle laden ----------
 ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
-ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 2) : 1;
+// v2.0.14: Messschalter über die Adresse (nur für Tests): ?threads=0 (ein Kern), ?box=1|2|3 (Pferdebox jedes n-te Bild), ?regel=alt
+const Q = new URLSearchParams(location.search);
+const THREADS = Q.get('threads') === '0' || !self.crossOriginIsolated ? 1 : Math.min(4, navigator.hardwareConcurrency || 2);
+ort.env.wasm.numThreads = THREADS;
+if (+Q.get('box') >= 1) VERFOLGUNG.SEG_JEDES = Math.round(+Q.get('box'));
+if (Q.get('regel') === 'alt') GANG_REL.AN = false;
 let seg, pose;
-const VERSION = 'v2.0.13-test';
+const VERSION = 'v2.0.14-test';
 let backend = 'CPU';
 const ladeHaupt = async () => {
   const opt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
@@ -47,7 +52,7 @@ const ladeHaupt = async () => {
 // Bei "Aufnahme an" rechnet die Erkennung in einem Worker, sonst ruckelt das aufgenommene Bild. Aufnahme aus: wie in v2.0.7.
 let hg = null; // Hintergrund-Erkennung: { w, frage(m) }
 async function ladeHintergrund() {
-  const w = new Worker(new URL('./erkennung-worker.js', import.meta.url), { type: 'module' }), offen = new Map(); let nr = 0;
+  const w = new Worker(new URL('./erkennung-worker.js?v=2.0.14&t=' + THREADS, import.meta.url), { type: 'module' }), offen = new Map(); let nr = 0;
   const ab = t => { for (const o of offen.values()) o.rej(new Error(t)); offen.clear(); };
   w.onerror = e => ab(e.message || 'Worker-Fehler');
   w.onmessage = ({ data: m }) => { const o = offen.get(m.id); offen.delete(m.id); if (m.fehler) o?.rej(new Error(m.fehler)); else o?.res(m.out); };
@@ -67,7 +72,11 @@ let ready = Promise.resolve();
 const erkennungNeu = () => ready = ready.then(ladeErkennung).catch(e => status('Fehler beim Laden: ' + e.message));
 let inT = null;
 erkennungNeu();
-async function run(name, data) {
+// v2.0.14: Zeitmessung je Bild (wo hängt die Bildrate?): warten aufs Bild, Ausschnitt, seg, pose, Rest
+let zm = null; const zmStart = () => zm = { warten: [], ausschnitt: [], seg: [], pose: [], gesamt: [] }, zmAdd = (k, v) => { if (zm) zm[k].push(v); };
+const zmBericht = () => { if (!zm || !zm.gesamt.length) return null; const o = {}; for (const k in zm) { const a = zm[k]; o[k + '_ms'] = a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null; } o.seg_laeufe_je_bild = +(zm.seg.length / zm.gesamt.length).toFixed(2); o.pose_laeufe_je_bild = +(zm.pose.length / zm.gesamt.length).toFixed(2); return o; };
+async function run(name, data) { const w = performance.now(); try { return await run0(name, data); } finally { zmAdd(name, performance.now() - w); } }
+async function run0(name, data) {
   if (hg) return hg.frage({ name, data, S });
   const s = name === 'seg' ? seg : pose;
   if (!inT || inT.data !== data) inT = new ort.Tensor('float32', data, [1, 3, S, S]);
@@ -78,11 +87,52 @@ async function run(name, data) {
 // ---------- Ausschnitt fürs Modell ----------
 const pc = Object.assign(document.createElement('canvas'), { width: S, height: S }), px = pc.getContext('2d', { willReadFrequently: true });
 const buf = new Float32Array(3 * S * S);
-function getPatch(box) {
-  const W = vid.videoWidth, H = vid.videoHeight, b = box || [0, 0, W, H];
+// v2.0.14: Jede Auswertung arbeitet auf EINEM festgehaltenen Bild (fc) mit dessen Zeit, nicht auf dem laufenden Video.
+// Ein dauernder requestVideoFrameCallback hält jedes neue Videobild sofort in einer zweiten Leinwand fest (Zeit aus den Bilddaten:
+// Kamera captureTime, sonst presentationTime; Datei mediaTime). Die Auswertung nimmt das neueste davon ohne Warten.
+let fc = document.createElement('canvas'), fcB = document.createElement('canvas'), neuB = null, vfcLauf = 0;
+const RVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
+function malen(c) { const W = vid.videoWidth, H = vid.videoHeight; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } c.getContext('2d', { willReadFrequently: true }).drawImage(vid, 0, 0, W, H); } // Leinwand im Speicher: Ausschnitt lesen ohne Grafik-Rückweg
+function bildFesthalten() { malen(fc); }
+function bildZeitAus(now, md, uhr) {
+  if (vid.srcObject) { let ms = md?.captureTime ?? md?.presentationTime ?? null, q = md?.captureTime != null ? 'captureTime' : md?.presentationTime != null ? 'presentationTime' : 'uhr'; if (ms == null || Math.abs(ms - uhr) > 1000) { ms = now ?? uhr; if (q !== 'uhr') q += ' (verworfen)'; } return { t: (ms - t0) / 1000, q, ms }; }
+  return { t: md ? md.mediaTime : vid.currentTime, q: md ? 'mediaTime' : 'currentTime', ms: null };
+}
+function vfcStart() {
+  if (!RVFC) return; const lauf = ++vfcLauf;
+  const cb = (now, md) => { if (lauf !== vfcLauf || !running) return; const uhr = performance.now(); malen(fcB); neuB = { ...bildZeitAus(now, md, uhr), uhr }; vid.requestVideoFrameCallback(cb); };
+  vid.requestVideoFrameCallback(cb);
+}
+function vfcStop() { vfcLauf++; neuB = null; }
+// Nächstes Bild: liegt schon ein neues bereit, sofort (Leinwände tauschen); sonst warten (höchstens 500 ms, danach Uhr)
+async function holeBild() {
+  const w0 = performance.now();
+  while (RVFC && !neuB && performance.now() - w0 < 500 && running) await new Promise(r => setTimeout(r, 4));
+  if (neuB) { const b = neuB; neuB = null; [fc, fcB] = [fcB, fc]; return { t: b.t, uhr: performance.now(), q: b.q, versatz: b.ms != null ? performance.now() - b.ms : null }; }
+  if (RVFC && running) vfcStart(); // z. B. nach Kamera-Neustart: Rückrufkette neu anstoßen
+  const uhr = performance.now(); bildFesthalten(); const z = bildZeitAus(uhr, null, uhr); return { t: z.t, uhr, q: z.q, versatz: null };
+}
+// Zittern der Bildabstände (je Sekunde und gesamt)
+let bz = null;
+const bzStart = () => bz = { q: {}, dts: [], vs: [], sek: [], letzt: null };
+function bzBild(fr) {
+  if (!bz) return; bz.q[fr.q] = (bz.q[fr.q] || 0) + 1;
+  if (bz.letzt !== null) { const dt = fr.t - bz.letzt; if (dt > 0 && dt < 2) { bz.dts.push(dt); bz.sek.push(dt); } }
+  bz.letzt = fr.t; if (fr.versatz != null) bz.vs.push(fr.versatz);
+}
+const sdOf = a => { if (a.length < 2) return null; const m = a.reduce((x, y) => x + y, 0) / a.length; return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / a.length); };
+const quant = (a, q) => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y); return b[Math.min(b.length - 1, Math.floor(q * b.length))]; };
+function bzBericht() {
+  if (!bz || !bz.dts.length) return null; const d = bz.dts, m = d.reduce((x, y) => x + y, 0) / d.length, ms = v => v == null ? null : Math.round(v * 1000);
+  return { quelle: bz.q, bilder: d.length + 1, abstand_mittel_ms: ms(m), zittern_sd_ms: ms(sdOf(d)), abstand_p95_ms: ms(quant(d, 0.95)), abstand_max_ms: ms(Math.max(...d)), bps_aus_abstand: +(1 / m).toFixed(1),
+    versatz_uhr_bild_ms: bz.vs.length ? { mittel: Math.round(bz.vs.reduce((x, y) => x + y, 0) / bz.vs.length), p95: Math.round(quant(bz.vs, 0.95)) } : null };
+}
+function getPatch(box) { const w0 = performance.now(); try { return getPatch0(box); } finally { zmAdd('ausschnitt', performance.now() - w0); } }
+function getPatch0(box) {
+  const W = fc.width, H = fc.height, b = box || [0, 0, W, H];
   const bw = b[2] - b[0], bh = b[3] - b[1], sc = S / Math.max(bw, bh), ox = (S - bw * sc) / 2, oy = (S - bh * sc) / 2;
   px.fillStyle = 'rgb(114,114,114)'; px.fillRect(0, 0, S, S);
-  px.drawImage(vid, b[0], b[1], bw, bh, ox, oy, bw * sc, bh * sc);
+  px.drawImage(fc, b[0], b[1], bw, bh, ox, oy, bw * sc, bh * sc);
   const d = px.getImageData(0, 0, S, S).data, n = S * S;
   for (let i = 0, j = 0; i < n; i++, j += 4) { buf[i] = d[j] / 255; buf[n + i] = d[j + 1] / 255; buf[2 * n + i] = d[j + 2] / 255; }
   return { data: buf, sc, ox, oy };
@@ -165,11 +215,20 @@ const offeneSpuren = () => [...SPUREN].filter(t => t.readyState === 'live');
 function alleSpurenZu() { const n = offeneSpuren().length; for (const t of SPUREN) try { t.stop(); } catch { } SPUREN.clear(); return n; }
 const tonArt = t => { try { if (navigator.audioSession) navigator.audioSession.type = t; } catch { } };
 let mikro = null, mikroFehler = null, kamLog = [];
-// Möglichst das Mikro im Handy nehmen, nicht das im Bluetooth-Kopfhörer
-async function handyMikro(ton) {
-  const intern = /iphone|ipad|eingebaut|integriert|built-?in|internal/i, alt = ton.getAudioTracks()[0];
-  if (!alt || intern.test(alt.label)) return ton;
-  try { const d = (await navigator.mediaDevices.enumerateDevices()).find(d => d.kind === 'audioinput' && intern.test(d.label)); if (!d) return ton; const neu = await gum({ audio: { ...MIKRO, deviceId: { exact: d.deviceId } } }); alt.stop(); return neu; } catch { return ton; }
+// v2.0.14: Immer das Mikro im Handy nehmen, nie das im Bluetooth-Kopfhörer (dessen Tonspur war stumm, Ansagen bleiben im Kopfhörer).
+// Erst die Geräteliste (Namen gibt es erst nach der ersten Freigabe), dann gezielt per deviceId öffnen.
+const MIK_INTERN = /iphone|ipad|eingebaut|integriert|built-?in|internal|interne?s? mikro/i, MIK_BT = /bluetooth|airpods|beats|jbl|headset|kopfh|hands-?free|buds|bose|sony|wh-|wf-/i;
+async function mikroListe() { try { return (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audioinput'); } catch { return []; } }
+const mikroWahl = l => l.find(d => MIK_INTERN.test(d.label)) || l.find(d => d.label && !MIK_BT.test(d.label) && !/^(default|standard)/i.test(d.deviceId)) || null;
+async function handyMikro() {
+  let l = await mikroListe(), d = mikroWahl(l);
+  kamEintrag('Mikros: ' + (l.map(x => x.label || '?').join(', ') || 'keine Namen'), true);
+  if (d) try { return await gum({ audio: { ...MIKRO, deviceId: { exact: d.deviceId } } }); } catch (e) { kamEintrag('Handy-Mikro gezielt', false, e); }
+  const ton = await gum({ audio: MIKRO }), alt = ton.getAudioTracks()[0]; // erste Freigabe: jetzt gibt es Namen
+  if (!alt || MIK_INTERN.test(alt.label)) return ton;
+  l = await mikroListe(); d = mikroWahl(l);
+  if (!d || d.label === alt.label) return ton;
+  try { alt.stop(); return await gum({ audio: { ...MIKRO, deviceId: { exact: d.deviceId } } }); } catch (e) { kamEintrag('Handy-Mikro nach Freigabe', false, e); return gum({ audio: MIKRO }); }
 }
 // v2.0.12: Die Haken schalten nur das Mitschreiben. Die Kamera wird IMMER zuerst allein geöffnet (wie ohne Haken),
 // das Mikro nur bei "Video" und nur, wenn die Kamera läuft. Beendet das Mikro die Kamera (iPhone), hat die Kamera Vorrang.
@@ -186,7 +245,7 @@ async function oeffneKamera(mitMikro) {
   }
   if (!mitMikro) return st;
   tonArt('play-and-record');
-  try { mikro = await handyMikro(await gum({ audio: MIKRO })); kamEintrag('Mikro (' + (mikro.getAudioTracks()[0]?.label || '?') + ')', true); }
+  try { mikro = await handyMikro(); kamEintrag('Mikro (' + (mikro.getAudioTracks()[0]?.label || '?') + ')', true); }
   catch (e) { mikroFehler = e.name || String(e); kamEintrag('Mikro', false, e); tonArt('playback'); }
   await new Promise(r => setTimeout(r, 300));
   if (!kamLebt(st)) { // Mikro hat die Kamera beendet: Mikro zu, Kamera neu, Video ohne Mikro
@@ -229,7 +288,8 @@ function starteAufnahme(mitBild, kennung) {
   A.takt = setInterval(() => A.bericht({ version: VERSION, summary: null, ansagen: log, ...(K ? { lektion: lessonData() } : {}), ...mwData(), ...zusatz(), fertig: false, sent: false }, false), 30000);
 }
 // Zusatzfelder im Bericht
-const zusatz = () => ({ einheit, reiter: OPT.reiter || null, lektion_id: K?.kennung || null, haken: { ...haken, text: hakenText(haken) }, kamera_oeffnen: kamLog, ...(freigabe ? { freigabe_nach_stopp: freigabe } : {}), ...(diag ? { diagnose: diagBericht() } : {}), ...(BP ? { bild: bildBericht() } : {}), ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
+const technik = () => ({ gangregel: GANG_REL.AN ? 'relativ zur Box (v2.0.14)' : 'alt (v2.0.13)', box_jedes_n_bild: VERFOLGUNG.SEG_JEDES, threads: ort.env.wasm.numThreads, cross_origin_isolated: !!self.crossOriginIsolated, bildzeit_rvfc: RVFC });
+const zusatz = () => ({ einheit, technik: { ...technik(), zeit_je_bild: zmBericht() }, bildzeit: bzBericht(), reiter: OPT.reiter || null, lektion_id: K?.kennung || null, haken: { ...haken, text: hakenText(haken) }, kamera_oeffnen: kamLog, ...(freigabe ? { freigabe_nach_stopp: freigabe } : {}), ...(diag ? { diagnose: diagBericht() } : {}), ...(BP ? { bild: bildBericht() } : {}), ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
 
 // ---------- Gemeinsame Bildprüfung (Logik: Bildpruefung in core.js): Ampel, Hinweis, Ansage, Pause der Lektion ----------
 // Ein Takt für alles: erst Einfrieren/Kamera-Neustart (kamPruefen), dann Pferd/Reiter. Stehendes Bild zählt als "nicht erkannt".
@@ -342,26 +402,30 @@ async function startSession(src) {
     const st = await oeffneKamera(haken.video);
     await zeigeKamera(st);
   } else { alleSpurenZu(); kamLog = []; vid.srcObject = null; vid.muted = true; vid.src = URL.createObjectURL(src); vid.loop = false; mikro = null; mikroFehler = null; await vid.play(); }
-  echtzeit = src !== 'cam' && haken.video; // Datei mit "Video": läuft in Echtzeit wie live (Bildrate wie am Handy messbar)
+  echtzeit = src !== 'cam' && (haken.video || Q.get('echtzeit') === '1'); // ?echtzeit=1: Datei in Echtzeit ohne Aufnahme (Messschalter) // Datei mit "Video": läuft in Echtzeit wie live (Bildrate wie am Handy messbar)
   if (!vid.srcObject && !echtzeit) { vid.pause(); vid.currentTime = 0; } // Datei: Bild fuer Bild (VIDEO_STEP), nicht in Echtzeit
   wakeAn('start');
   $('start').style.display = 'none'; $('panel').hidden = false; $('bar').hidden = false; $('report').style.display = 'none'; $('lmbar').hidden = !learnOn;
-  coach = new Coach(FREQ[$('freq').value]); resetStats(); log = []; running = true; t0 = performance.now(); kam = null; recFehler = null; bildWeg(); diagStart();
+  coach = new Coach(FREQ[$('freq').value]); bzStart(); zmStart(); resetStats(); log = []; running = true; t0 = performance.now(); kam = null; recFehler = null; bildWeg(); diagStart();
   if (src === 'cam') { last = null; banner = null; kamStart(); starteAufnahme(true, 'frei'); }
   else if (echtzeit) { last = null; banner = null; starteAufnahme(true, 'datei'); }
   einheitSetzen(src === 'cam' ? 'frei' : 'datei'); bildStart(false);
   vid.onended = () => stopSession();
   loop();
 }
-const VIDEO_STEP = 0.25; // Sekunden Videozeit je Auswertung (= 4 Bilder/s, immer gleich, egal wie schnell der Rechner ist)
+const VIDEO_STEP = 1 / 15; // v2.0.14: Datei Bild für Bild mit 15 B/s (neue Gangregel braucht mindestens 10 B/s); Echtzeit-Datei: siehe echtzeit
 const seek = x => new Promise(res => { let to; const done = () => { vid.removeEventListener('seeked', done); clearTimeout(to); res(); }; to = setTimeout(done, 3000); vid.addEventListener('seeked', done); vid.currentTime = x; });
 async function loop() {
-  let n = 0, tf = performance.now();
+  let n = 0, tf = performance.now(); vfcStart();
   while (running) {
     if (vid.readyState < 2) { await new Promise(r => requestAnimationFrame(r)); continue; }
     if (kam?.steht) { await sleep(200); continue; } // stehendes Bild nicht auswerten
-    const t = vid.srcObject ? (performance.now() - t0) / 1000 : vid.currentTime;
-    const r = await coach.step(t, vid.videoWidth, vid.videoHeight, getPatch, run);
+    let fr;
+    if (!vid.srcObject && !echtzeit) { bildFesthalten(); fr = { t: vid.currentTime, uhr: performance.now(), q: 'Datei Bild für Bild', versatz: null }; }
+    else { const w0 = performance.now(); fr = await holeBild(); zmAdd('warten', performance.now() - w0); }
+    if (!running) break;
+    const t = fr.t; bzBild(fr); const wS = performance.now();
+    const r = await coach.step(t, fc.width, fc.height, getPatch, run); zmAdd('gesamt', performance.now() - wS);
     if (!running) break; if (diag) diag.erk++;
     if (BP) { BP.frame(bildZeit(), r); bildTick(); }
     last = r; if (K) K.lastFrameW = performance.now(); record(r); sample(r); messwerte(r); draw(r); panel(r);
@@ -382,21 +446,25 @@ async function loop() {
 // Messwerte der Gangerkennung je Sekunde (nur mit Häkchen auf der Startseite, für den Bericht)
 // Jede Sekunde eine Zeile; fehlen die Gangwerte, steht der Grund dabei (z. B. "zu wenig Bilder": Gang braucht mindestens 2,5 B/s)
 // v2.0.12: dazu Mittel der Bilder seit der letzten Zeile: Konfidenz Pferd/Reiter (0–1, null = nicht gefunden), Boxgröße Pferd als Anteil der Bildhöhe/-breite, Bilder mit Paar/alle
-const MW_FELDER = ['s', 'asp_f', 'asp_sd', 'hip_f', 'head_f', 'gang_roh', 'gang_geglaettet', 'bps', 'grund', 'pferd_conf', 'reiter_conf', 'box_h', 'box_b', 'paar_bilder'];
+// v2.0.14 (neue Regel): pl, pg, pt = Bandleistung (halber Trabtakt, Galoppsprung, Trabtakt), asp_sd = Box-Form-Schwankung, f = Gipfel, zittern_ms = Streuung der Bildabstände in dieser Sekunde, bps = Bilder/s im 6-s-Fenster
+const MW_FELDER = GANG_REL.AN ? ['s', 'pl', 'pg', 'pt', 'asp_sd', 'sprung', 'f', 'schwelle', 'gang_roh', 'gang_geglaettet', 'bps', 'zittern_ms', 'grund', 'pferd_conf', 'reiter_conf', 'box_h', 'box_b', 'paar_bilder', 'pose_bilder', 'box_neu_bilder']
+  : ['s', 'asp_f', 'asp_sd', 'hip_f', 'head_f', 'gang_roh', 'gang_geglaettet', 'bps', 'grund', 'pferd_conf', 'reiter_conf', 'box_h', 'box_b', 'paar_bilder'];
 let mwOn = false, mw = [], mwT = [], mwA = null;
-const mwAcc = () => ({ n: 0, nB: 0, cp: [], cr: [], bh: [], bw: [] });
+const mwAcc = () => ({ n: 0, nB: 0, nS: 0, cp: [], cr: [], bh: [], bw: [] });
 const mwMittel = a => a.length ? +(a.reduce((s, x) => s + x, 0) / a.length).toFixed(3) : null;
 function messwerte(r) {
   if (!mwOn || (K && K.paused)) return;
   mwT.push(r.t); while (mwT.length && mwT[0] <= r.t - 4) mwT.shift();
-  const A = mwA ||= mwAcc(); A.n++; if (r.hb && r.rider) A.nB++;
+  const A = mwA ||= mwAcc(); A.n++; if (r.hb && r.rider) A.nB++; if (r.segFrisch) A.nS++;
   if (r.hb) { if (r.hconf != null) A.cp.push(r.hconf); if (vid.videoHeight) { A.bh.push((r.hb[3] - r.hb[1]) / vid.videoHeight); A.bw.push((r.hb[2] - r.hb[0]) / vid.videoWidth); } }
   if (r.rider?.conf != null) A.cr.push(r.rider.conf);
   const s = Math.floor(K ? planT() : r.t); if (s < 0 || (mw.length && s <= mw[mw.length - 1][0])) return;
-  for (let x = mw.length ? mw[mw.length - 1][0] + 1 : s; x < s; x++) mw.push([x, null, null, null, null, null, null, null, 'keine Auswertung', null, null, null, null, null]);
+  for (let x = mw.length ? mw[mw.length - 1][0] + 1 : s; x < s; x++) mw.push(MW_FELDER.map((f, i) => i === 0 ? x : f === 'grund' ? 'keine Auswertung' : null));
   const w = coach.gw, z = v => v === undefined || v === null ? null : +v.toFixed(3), bps = +(mwT.length / 4).toFixed(1);
   const grund = w ? null : bps < 2.5 ? 'zu wenig Bilder' : !r.hb ? 'kein Pferd' : !r.rider ? 'kein Reiter' : 'Gang noch nicht berechnet';
   const a = mwA; mwA = null;
+  if (GANG_REL.AN) { const zs = bz ? sdOf(bz.sek) : null; if (bz) bz.sek = [];
+    mw.push([s, z(w?.pl), z(w?.pg), z(w?.pt), z(w?.sd_asp), z(w?.sprung), w?.f ?? null, w?.schwelle ?? null, r.gaitRaw || null, r.gait || null, w?.bps ?? bps, zs == null ? null : Math.round(zs * 1000), r.gangGrund || (w ? null : grund), mwMittel(a.cp), mwMittel(a.cr), mwMittel(a.bh), mwMittel(a.bw), a.nB + '/' + a.n, a.n, a.nS]); return; }
   mw.push([s, z(w?.asp_f), z(w?.asp_sd), z(w?.hip_f), z(w?.head_f), r.gaitRaw || null, r.gait || null, bps, grund, mwMittel(a.cp), mwMittel(a.cr), mwMittel(a.bh), mwMittel(a.bw), a.nB + '/' + a.n]);
 }
 const mwData = () => mwOn ? { messwerte_felder: MW_FELDER, messwerte_je_s: mw } : {};
@@ -503,7 +571,7 @@ function stopSession() {
   if (!running) return; // Video-Ende und Stopp-Knopf dürfen nicht beide den Bericht bauen
   if (BP) { BP.ende = bildZeit(); } const bRows = bildRows(), bRep = BP ? { bild: bildBericht() } : {}; $('ampel').hidden = $('bildhinweis').hidden = true;
   const A = rec, aFertig = A?.stop(); if (A) clearInterval(A.takt); kamStop(); $('hinweis').hidden = true; $('rec-an').hidden = true; // Aufnahme zuerst schließen
-  running = false; speechSynthesis.cancel(); unlocked = false; diagStop(); try { wake?.release(); } catch { } wake = null;
+  running = false; vfcStop(); speechSynthesis.cancel(); unlocked = false; diagStop(); try { wake?.release(); } catch { } wake = null;
   const isL = !!K, HK = isL ? 'rc_lek_hist' : 'rc_u_hist', LK = isL ? 'rc_lek_last' : 'rc_u_last';
   if (isL) { clearInterval(K.timer); clearInterval(K.saveTimer); K.endPT = planT(); if (K.ende !== 'fertig') stopSound(); btStop(); }
   const live = !!vid.srcObject, vZeit = vid.currentTime;
@@ -529,7 +597,8 @@ function stopSession() {
   if (+mins >= 0.5) { hist.push(sum); hist = hist.slice(-30); try { localStorage.setItem(HK, JSON.stringify(hist)); } catch { } }
   const trend = (n, o, better) => o === null || o === undefined || n === null ? '' : n === o ? ' (=)' : ((better === 'up' ? n > o : n < o) ? ' (↑ besser als letztes Mal: ' + o + ')' : ' (↓ letztes Mal: ' + o + ')');
   rows.unshift(['Gesamtpunkte', score === null ? '–' : score + ' / 100' + trend(score, prev?.score, 'up')]);
-  rows.push(['Schrittpausen nach Arbeit', stats.walks], ['Längste Arbeitsphase ohne Pause', Math.round(stats.maxWork / 60 * 10) / 10 + ' min'], ['Quelle', src], ['Technik', VERSION + ' · ' + backend + ' · ' + (stats.frames && !/^–/.test($('fps').textContent) ? $('fps').textContent : '– Bilder/s')]);
+  rows.push(['Schrittpausen nach Arbeit', stats.walks], ['Längste Arbeitsphase ohne Pause', Math.round(stats.maxWork / 60 * 10) / 10 + ' min'], ['Quelle', src], ['Technik', VERSION + ' · ' + backend + ' · ' + ort.env.wasm.numThreads + ' Thread(s) · ' + (stats.frames && !/^–/.test($('fps').textContent) ? $('fps').textContent : '– Bilder/s')]);
+  { const z = bzBericht(); if (z) rows.push(['Bildzeit', Object.keys(z.quelle).join('/') + ' · Abstand Ø ' + z.abstand_mittel_ms + ' ms (' + z.bps_aus_abstand + ' B/s) · Zittern ' + z.zittern_sd_ms + ' ms · p95 ' + z.abstand_p95_ms + ' ms' + (z.versatz_uhr_bild_ms ? ' · Bild→Erkennung Ø ' + z.versatz_uhr_bild_ms.mittel + ' ms' : '')]); }
   if (isL) rows.unshift(...lessonRows());
   if (kamLog.length) rows.push(['Kamera öffnen', kamLog.map(x => x.schritt + (x.ok ? ' ✓' : ' ✗' + (x.fehler ? ' ' + x.fehler : ''))).join(' · ')]);
   rows.push(['Freigabe nach Stopp', freigabe.spuren_beendet + ' Spuren beendet, offen danach ' + freigabe.offen_danach]);
@@ -556,9 +625,9 @@ function stopSession() {
     $('rec-box').innerHTML = '<p class="rb-t">Aufnahme wird gesichert …</p><div class="rb-b"><button class="main rb-s" disabled>Einheit senden</button></div>';
     aFertig.catch(e => A.merke(e.message)).then(async () => {
       mikroZu(); cur.aufnahme = A.info(); teilHtml(cur.aufnahme); cur.bericht = $('rep').innerText; store(LK, cur); await A.bericht(cur, true);
-      if (lastData === cur) einheitBox($('rec-box'), { kopf: A.kopf, teile: benennen(await A.dateien(), A.kennung), json: () => { cur.bericht = $('rep').innerText || cur.bericht; return cur; } });
+      if (lastData === cur) einheitBox($('rec-box'), { kopf: A.kopf, teile: benennen(await A.dateien(), A.kennung), json: () => { cur.bericht = $('rep').innerText || cur.bericht; return cur; }, naechste: zurStart });
     });
-  } else einheitBox($('rec-box'), { kopf: null, teile: [], json: () => { cur.bericht = $('rep').innerText || cur.bericht; return cur; } });
+  } else einheitBox($('rec-box'), { kopf: null, teile: [], json: () => { cur.bericht = $('rep').innerText || cur.bericht; return cur; }, naechste: zurStart });
   $('dl-info').textContent = 'Einheit ist auf dem Handy gesichert. Bitte jetzt senden.';
   $('report').style.display = 'block'; try { scrollTo(0, 0); } catch { } $('panel').hidden = true; $('bar').hidden = true; $('lmbar').hidden = true; $('lpanel').hidden = true; $('lbar').hidden = true; $('cd').hidden = true; document.body.classList.remove('lek');
 }
@@ -567,14 +636,15 @@ const mb = b => (b / 1e6).toFixed(b < 1e7 ? 1 : 0) + ' MB';
 const berichtName = d => (d.einheit?.name || 'reitcoach_' + (d.lektion ? d.lektion.kennung + '_' : '') + (d.summary?.d || d.lektion?.start_utc?.slice(0, 16) || 'bericht').replace(/[: T]/g, '-')) + '_Bericht.json';
 const uhrzeit = ms => { const d = new Date(ms), heute = d.toDateString() === new Date().toDateString(); return (heute ? '' : d.toLocaleDateString('de-DE') + ', ') + d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) + ' Uhr'; };
 // kopf: gesicherte Aufnahme (null = Einheit ohne Video). Gesendet-Zeiten stehen im Kopf der Aufnahme bzw. im Bericht.
-function einheitBox(el, { kopf, teile, json, immerLoeschen, fertig }) {
-  el.innerHTML = '<p class="rb-t"></p><div class="rb-b"><button class="main rb-s">Einheit senden</button><button class="rb-l">Aufnahme löschen</button></div><div class="rb-f rb-b" hidden><button class="rb-ja">Ja, noch einmal senden</button><button class="rb-nein">Nein</button></div><div class="rb-e"></div>';
+// naechste: v2.0.14 nach einer Einheit großer Knopf "Nächste Einheit" (löscht die Aufnahme vom Handy, zurück zur Startseite) statt "Aufnahme löschen"
+function einheitBox(el, { kopf, teile, json, immerLoeschen, fertig, naechste }) {
+  el.innerHTML = '<p class="rb-t"></p><div class="rb-b"><button class="main rb-s">Einheit senden</button><button class="rb-l">Aufnahme löschen</button></div><div class="rb-f rb-b" hidden><button class="rb-ja">Ja, noch einmal senden</button><button class="rb-nein">Nein</button></div><div class="rb-e"></div>' + (naechste ? '<div class="rb-b"><button class="rb-n">Nächste Einheit</button></div>' : '');
   const q = c => el.querySelector(c), text = t => q('.rb-t').textContent = t, files = teile.map(alsDatei), n = files.length;
   const inhalt = 'Bericht' + (n ? ' + ' + n + (n === 1 ? ' Video, ' : ' Videos, ') + mb(files.reduce((s, f) => s + f.size, 0)) : ' (ohne Video)');
   const zeiten = () => (kopf || json()).gesendet || [], letzte = () => zeiten().slice(-1)[0];
   const zeig = () => {
     const g = letzte(); if (g && el.id === 'rec-box') $('dl-info').textContent = ''; q('.rb-f').hidden = true; q('.rb-s').textContent = g ? 'Erneut senden' : 'Einheit senden'; q('.rb-s').classList.toggle('main', !g);
-    q('.rb-l').hidden = !n || (!immerLoeschen && !g); text(g ? 'Gesendet um ' + uhrzeit(g) + ' (' + inhalt + ').' + (n ? ' Wenn alles angekommen ist: Aufnahme löschen.' : '') : inhalt + '. Nichts wird automatisch gesendet.');
+    q('.rb-l').hidden = naechste || !n || (!immerLoeschen && !g); if (naechste) q('.rb-n').classList.toggle('main', !!g); text(g ? 'Gesendet um ' + uhrzeit(g) + ' (' + inhalt + ').' + (n ? naechste ? ' Wenn alles angekommen ist: Nächste Einheit (löscht die Aufnahme vom Handy).' : ' Wenn alles angekommen ist: Aufnahme löschen.' : '') : inhalt + '. Nichts wird automatisch gesendet.');
   };
   let laeuft = false;
   const senden = async () => {
@@ -598,6 +668,13 @@ function einheitBox(el, { kopf, teile, json, immerLoeschen, fertig }) {
     try { await loeschen(kopf.id); } catch (e) { text('Löschen fehlgeschlagen: ' + e.message); return; }
     el.innerHTML = '<p>Aufnahme gelöscht.</p>'; fertig?.();
   };
+  if (naechste) q('.rb-n').onclick = async () => {
+    if (laeuft) return;
+    if (!letzte() && !confirm('Noch nicht gesendet – trotzdem löschen?')) return;
+    if (!letzte()) verworfen(json());
+    if (kopf) try { await loeschen(kopf.id); } catch (e) { text('Löschen fehlgeschlagen: ' + e.message); return; }
+    naechste();
+  };
   zeig();
 }
 // Beim Öffnen der Seite: liegt noch eine Aufnahme im Browser (Absturz, neu geladen, nicht gelöscht)?
@@ -616,7 +693,16 @@ async function zeigeFunde(vorStart) {
   }
 }
 let lastSum = null, lastHist = null, lastData = null;
-function markSent(data) { data.sent = true; const key = data.lektion ? 'rc_lek_last' : 'rc_u_last'; try { const d = JSON.parse(localStorage.getItem(key) || 'null'); if (d && d.summary?.d === data.summary?.d) { d.sent = true; d.gesendet = data.gesendet; localStorage.setItem(key, JSON.stringify(d)); } } catch { } }
+// v2.0.14: Sende-Status in der App: sent, gesendet (Zeiten) und gesendet_um im gespeicherten Bericht und im Verlauf.
+// Der mitgesendete Bericht entsteht vorher und zeigt noch sent: false.
+function markSent(data) {
+  data.sent = true; const um = new Date((data.gesendet || []).slice(-1)[0] || Date.now()).toISOString(); data.gesendet_um = um;
+  const key = data.lektion ? 'rc_lek_last' : 'rc_u_last', hk = data.lektion ? 'rc_lek_hist' : 'rc_u_hist';
+  try { const d = JSON.parse(localStorage.getItem(key) || 'null'); if (d && d.summary?.d === data.summary?.d) { d.sent = true; d.gesendet = data.gesendet; d.gesendet_um = um; localStorage.setItem(key, JSON.stringify(d)); } } catch { }
+  try { const h = JSON.parse(localStorage.getItem(hk) || '[]'), e = h.find(x => data.summary && x.d === data.summary.d && x.src === data.summary.src); if (e) { e.gesendet_um = um; localStorage.setItem(hk, JSON.stringify(h)); } } catch { }
+}
+// "Nächste Einheit" ohne Senden: Bericht bewusst verworfen, beim nächsten Start nicht mehr nachfragen
+function verworfen(data) { const key = data.lektion ? 'rc_lek_last' : 'rc_u_last'; try { const d = JSON.parse(localStorage.getItem(key) || 'null'); if (d && d.summary?.d === data.summary?.d) { d.verworfen = true; localStorage.setItem(key, JSON.stringify(d)); } } catch { } }
 function store(key, d) { try { localStorage.setItem(key, JSON.stringify(d)); } catch { try { localStorage.setItem(key, JSON.stringify({ ...d, lernmodus: null, messwerte_je_s: null, gekuerzt: true })); } catch { try { localStorage.removeItem(key); } catch { } } } }
 // nur herunterladen (kein Teilen-Menü), danach als gespeichert markieren
 function download(data) {
@@ -629,7 +715,7 @@ async function checkUnsaved() {
   await zeigeFunde(true); // ungeteilte Aufnahme: Hinweis vor dem Start
   for (const key of ['rc_lek_last', 'rc_u_last']) {
     let d = null; try { d = JSON.parse(localStorage.getItem(key) || 'null'); } catch { }
-    if (!d || d.sent) continue;
+    if (!d || d.sent || d.verworfen) continue;
     const was = d.lektion ? 'Lektion' + (d.fertig ? '' : ', abgebrochen bei ' + Math.round((d.lektion.plan_zeit_s || 0) / 60) + ' min') : 'Freies Reiten';
     const wann = d.summary?.d || d.lektion?.start_utc?.slice(0, 16).replace('T', ' ') || '';
     $('uv-text').textContent = 'Es gibt noch einen nicht gespeicherten Bericht (' + was + ', ' + wann + ' UTC).';
@@ -674,7 +760,7 @@ async function startLesson(file, kennung, ohneSperre = false) {
   $('pause').disabled = true; $('weiter').disabled = true;
   // Countdown 5 s
   $('cd').hidden = false; for (let i = 5; i > 0; i--) { $('cd').textContent = i; await sleep(1000); } $('cd').hidden = true;
-  running = true; t0 = performance.now(); echtzeit = false; diagStart();
+  running = true; t0 = performance.now(); echtzeit = false; bzStart(); zmStart(); diagStart();
   last = null; banner = null; kamStart(); starteAufnahme(cam, kennung); einheitSetzen(kennung);
   const k = K, meins = () => running && K === k;
   // Startprüfung: die Planuhr beginnt erst, wenn Pferd und Reiter erkannt sind. Kurztest zu Fuß und Lektion ohne Kamera beginnen sofort.
@@ -819,7 +905,8 @@ document.addEventListener('visibilitychange', () => { diagEreignis(document.visi
 $('go-lek').onclick = () => { unlock(true); btStart(); wakeAn('tipp'); startLesson(lektion().datei, lektion().id).catch(e => { btStop(); status('Fehler: ' + e.message); }); };
 $('go-kurz').onclick = () => { unlock(true); btStart(); startLesson('lektion_kurz.json', 'lektion1-kurz', true).catch(e => { btStop(); status('Fehler: ' + e.message); }); };
 $('pause').onclick = pauseLesson; $('weiter').onclick = resumeLesson; $('ende').onclick = endLesson;
-$('again').onclick = () => { K = null; lastData = null; $('report').style.display = 'none'; $('start').style.display = 'grid'; status('Bereit.'); zeigeFunde(); };
+function zurStart() { K = null; lastData = null; $('rec-box').innerHTML = ''; $('report').style.display = 'none'; $('start').style.display = 'grid'; status('Bereit.'); try { scrollTo(0, 0); } catch { } zeigeFunde(); }
+$('again').onclick = zurStart;
 $('mw').onchange = $('kz').onchange = optSpeichern;
 $('rec').onchange = () => { optSpeichern(); erkennungNeu(); };
 // Lektionen: neue Lektion = JSON-Datei + Eintrag in lektionen.json
