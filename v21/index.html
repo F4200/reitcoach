@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>KI-Reitcoach · v2.1 Test</title>
+<script>
+// v2.0.14: Mehrkern-Rechnung braucht "cross-origin isolated". GitHub Pages setzt die nötigen Header nicht, das macht coi-sw.js.
+// Beim ersten Öffnen wird die Seite einmal neu geladen (nur in den ersten 4 s, nie während einer Einheit). Aus: ?threads=0
+(function () {
+  if (!('serviceWorker' in navigator)) return;
+  var aus = /[?&]threads=0/.test(location.search), t0 = Date.now();
+  if (aus) { navigator.serviceWorker.getRegistrations().then(function (rs) { rs.forEach(function (r) { var w = r.active || r.waiting || r.installing; if (w && /\/v21\/coi-sw\.js/.test(w.scriptURL)) r.unregister(); }); }); return; }
+  if (self.crossOriginIsolated) { try { sessionStorage.removeItem('rc21_coi'); } catch (e) { } return; }
+  navigator.serviceWorker.register('coi-sw.js').then(function (reg) {
+    var neu = function () { try { if (sessionStorage.getItem('rc21_coi') || Date.now() - t0 > 4000) return; sessionStorage.setItem('rc21_coi', '1'); } catch (e) { return; } location.reload(); };
+    if (reg.active) neu(); else { var w = reg.installing || reg.waiting; if (w) w.addEventListener('statechange', function () { if (w.state === 'activated') neu(); }); }
+  }).catch(function () { });
+})();
+</script>
+<style>
+/* VOICE: ruhig, sachlich – ein Werkzeug für die Bande
+   IDEA: Trainer-Klemmbrett über dem Live-Bild
+   PICTURE: das Kamerabild selbst mit Kopflinie und Skelett
+   COLOUR: Hallen-Dunkel #111, Sand #e9dcc3, Signal rot/grün/blau
+   TYPE: System-Sans, große Werte; LAYOUT: Bild voll, Tafel oben links, Ansage unten */
+:root{--bg:#111;--ink:#f3efe6;--sand:#e9dcc3;--red:#d8443a;--green:#2f9e57;--blue:#2c6fb7;--mute:#9a958b}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;overflow:hidden}
+#stage{position:fixed;inset:0}
+video,canvas#ov{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#panel{position:absolute;top:calc(env(safe-area-inset-top) + 8px);left:8px;background:#000a;border-radius:10px;padding:8px 12px;min-width:220px;font-size:15px}
+#panel .row{display:flex;justify-content:space-between;gap:14px}
+#panel .v{font-weight:700;font-variant-numeric:tabular-nums}
+.bad{color:#ff7b70}.ok{color:#8be0a6}
+#gait{font-size:20px;font-weight:800;color:var(--sand)}
+#fps{color:var(--mute);font-size:12px}
+#banner{position:absolute;left:0;right:0;bottom:calc(env(safe-area-inset-bottom) + 64px);padding:14px 18px;font-size:clamp(20px,5vw,30px);font-weight:800;display:none}
+#bar{position:absolute;left:0;right:0;bottom:0;padding:8px 8px calc(env(safe-area-inset-bottom) + 8px);display:flex;gap:8px;flex-wrap:wrap;background:#000c}
+button,select,label.btn{font:inherit;font-size:16px;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #444;background:#222;color:var(--ink)}
+button.main{background:var(--sand);color:#111;font-weight:800;border:0}
+button:focus-visible,select:focus-visible{outline:3px solid var(--sand)}
+#start{position:absolute;inset:0;display:grid;place-items:center;background:var(--bg);padding:24px}
+#start .card{max-width:520px}
+#start h1{font-size:34px;line-height:1.05;margin:0 0 10px}
+#start p{color:#cfc8ba;margin:0 0 14px}
+#start .btns{display:flex;flex-direction:column;gap:10px;margin-top:18px}
+#start button{min-height:54px;font-size:18px}
+#status{color:var(--sand);min-height:1.4em;margin-top:12px}
+#report{position:absolute;inset:0;background:var(--bg);overflow:auto;padding:calc(env(safe-area-inset-top) + 16px) 18px 90px;display:none}
+#report h2{margin:0 0 8px}
+#report table{border-collapse:collapse;width:100%;margin:10px 0}
+#report td{padding:6px 4px;border-bottom:1px solid #333}#report td+td{text-align:right}
+input[type=file]{display:none}
+#lmbar{position:absolute;right:8px;top:calc(env(safe-area-inset-top) + 8px);display:flex;flex-direction:column;gap:8px;max-width:46%}
+#lmbar[hidden]{display:none}
+#lmbar button{min-height:54px;font-weight:700}
+#lm-info{background:#000a;border-radius:8px;padding:4px 8px;font-size:13px;color:var(--sand)}
+#lpanel{position:absolute;top:calc(env(safe-area-inset-top) + 8px);left:8px;right:8px;background:#000c;border-radius:12px;padding:10px 14px;font-size:17px}
+#lpanel[hidden],#lbar[hidden],#cd[hidden],#bar[hidden]{display:none}
+.lek #banner{bottom:calc(env(safe-area-inset-bottom) + 200px)}
+#l-phase{font-size:28px;font-weight:800;color:var(--sand)}
+#l-gang{font-size:22px;font-weight:700}
+#l-cnt,#l-cam,#l-erk{color:#cfc8ba;font-size:14px}
+#lbar{position:absolute;left:0;right:0;bottom:0;padding:10px 10px calc(env(safe-area-inset-bottom) + 10px);display:grid;grid-template-columns:1fr 1fr;gap:10px;background:#000c}
+#lbar button{min-height:84px;font-size:26px;font-weight:800}
+#lbar #ende{grid-column:1/3;min-height:54px;font-size:18px;background:#3a1d1a}
+#lbar button:disabled{opacity:.35}
+#cd{position:absolute;inset:0;display:grid;place-items:center;font-size:40vmin;font-weight:800;color:var(--sand);background:#000a}
+#start h2{font-size:18px;margin:18px 0 0;color:var(--sand)}
+#unsaved{position:fixed;inset:0;background:#000c;display:grid;place-items:center;padding:16px;z-index:5}
+#unsaved[hidden]{display:none}
+#unsaved .box{background:#222;border:1px solid #555;border-radius:12px;padding:16px;max-width:460px}
+#unsaved .btns2{display:flex;gap:10px;margin-top:12px}#unsaved button{flex:1}
+/* v2.0.8: Startseite */
+#start{overflow:auto;place-items:start center;padding:calc(env(safe-area-inset-top) + 20px) calc(env(safe-area-inset-right) + 20px) calc(env(safe-area-inset-bottom) + 20px) calc(env(safe-area-inset-left) + 20px)}
+#start .card{width:100%}
+#start .safe{font-size:15px}
+#start .feld{display:block;font-weight:700;margin-bottom:4px}
+#lek-wahl{width:100%;min-height:54px;font-size:20px;font-weight:700}
+#start .btns{margin-top:10px}
+#vorb{margin-top:14px;border:1px solid #444;border-radius:10px;padding:0 12px}
+#vorb summary{min-height:44px;line-height:44px;font-weight:700;cursor:pointer}
+#vorb ul{margin:0 0 12px;padding-left:20px;color:#cfc8ba;font-size:15px}
+#vorb li{margin-bottom:4px}
+#start .klein{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+#start .klein>*{min-height:44px;font-size:15px;padding:4px 8px;display:flex;align-items:center;justify-content:center;text-align:center;line-height:1.2}
+#start .klein input{display:none}
+.schalter{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;border-top:1px solid #333}
+.schalter small{color:var(--mute)}
+.schalter input[type=checkbox]{appearance:none;-webkit-appearance:none;flex:none;width:60px;height:34px;margin:0;border-radius:17px;background:#555;position:relative;cursor:pointer}
+.schalter input[type=checkbox]::after{content:"";position:absolute;top:3px;left:3px;width:28px;height:28px;border-radius:50%;background:#fff}
+.schalter input[type=checkbox]:checked{background:var(--green)}
+.schalter input[type=checkbox]:checked::after{left:29px}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+#kz{width:104px;min-height:40px;font:inherit;font-size:17px;border-radius:8px;border:1px solid #555;background:#222;color:var(--ink);padding:0 10px}
+.dlg{position:fixed;inset:0;background:#000c;display:grid;place-items:center;padding:16px;z-index:6}
+.dlg[hidden],#hinweis[hidden],#rec-an[hidden],.rb-b[hidden],.rb-l[hidden],.rb-f[hidden]{display:none}
+.dlg .box{background:#222;border:1px solid #555;border-radius:12px;padding:16px;max-width:480px;width:100%;max-height:100%;overflow:auto}
+.rb-b,.rb-e{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+#rec-box:not(:empty){border:2px solid var(--sand,#c9a96e);border-radius:12px;padding:8px 12px;margin:8px 0 14px}
+#rec-box .rb-s{font-size:1.25em;padding:16px 20px;min-width:70%}
+#rec-box .rb-n{font-size:1.25em;padding:16px 20px;min-width:70%}
+#hinweis{position:absolute;left:50%;top:66%;transform:translate(-50%,-50%);max-width:70%;padding:10px 16px;border-radius:10px;background:#b8322ae6;font-size:18px;font-weight:700;text-align:center;z-index:2}
+#hinweis,#rec-an{pointer-events:none}
+#rec-an{position:absolute;left:calc(env(safe-area-inset-left) + 8px);top:60%;padding:2px 8px;border-radius:8px;background:#000a;color:#ff9a8f;font-size:13px;font-weight:700;z-index:2}
+#ampel{position:absolute;left:calc(env(safe-area-inset-left) + 8px);top:calc(60% - 34px);padding:2px 8px;border-radius:8px;background:#000a;font-size:13px;font-weight:700;z-index:2;pointer-events:none}
+#ampel::before{content:"";display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px;background:#888}
+#ampel.gruen::before{background:#3ce07a}#ampel.gelb::before{background:#f2c33d}#ampel.rot::before{background:#e2453b}
+#bildhinweis{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);width:max-content;max-width:76%;padding:12px 22px;border-radius:12px;background:#b8322af2;text-align:center;z-index:2;pointer-events:none}
+#bh-t{font-size:clamp(26px,6vw,46px);line-height:1.1;font-weight:800}#bh-u{font-size:16px;font-weight:600}#bh-u:empty{display:none}
+#ampel[hidden],#bildhinweis[hidden]{display:none}
+/* v2.0.1: Querformat (Handy in der Zirkelmitte): Bild frei, Info oben links als eine Zeile, Ansage unten mittig, Tasten schmal rechts */
+html,body{height:100dvh}
+#stage{height:100dvh}
+@media (orientation:landscape){
+  #bildhinweis{top:26%}
+  #start{overflow:auto;place-items:start center;padding:calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 12px) calc(env(safe-area-inset-left) + 16px)}
+  #start h1{font-size:24px;margin-bottom:6px}
+  #start .card{max-width:900px;width:100%;display:grid;grid-template-columns:1fr 1fr;gap:0 20px;align-items:start}
+  #start p{font-size:14px;margin:0 0 8px}
+  #vorb{margin-top:0}#vorb ul{font-size:13px}#start .safe{font-size:13px}
+  #start .klein>*{font-size:14px!important}
+  .schalter{min-height:44px}
+  #start h2{font-size:15px;margin:2px 0 0}
+  #start .btns{gap:6px;margin-top:6px;margin-bottom:8px}
+  #start button,#start label.btn{min-height:44px;font-size:16px}
+  #status{margin-top:4px;font-size:14px}
+  #lpanel{top:calc(env(safe-area-inset-top) + 6px);left:calc(env(safe-area-inset-left) + 6px);right:calc(env(safe-area-inset-right) + 110px);width:auto;max-width:max-content;padding:4px 10px;border-radius:8px;background:#0008;font-size:13px;line-height:1.35;display:flex;flex-wrap:nowrap;overflow:hidden;white-space:nowrap}
+  #lpanel>div{font-size:13px;font-weight:600;color:var(--ink);flex:0 0 auto}
+  #lpanel>div+div::before{content:" · ";color:var(--mute);white-space:pre}
+  #l-phase{color:var(--sand)!important;font-weight:800!important}
+  #lpanel>#l-next{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}
+  #l-erk,#l-cam,#l-cnt{display:none}
+  .lek #banner{left:50%;right:auto;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 8px);max-width:calc(100% - 260px);padding:4px 12px;border-radius:8px;font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.85}
+  #lbar{left:auto;top:calc(env(safe-area-inset-top) + 6px);bottom:calc(env(safe-area-inset-bottom) + 6px);right:calc(env(safe-area-inset-right) + 6px);width:96px;padding:0;background:none;display:flex;flex-direction:column;gap:8px}
+  #lbar button{min-height:52px;height:52px;padding:0 6px;font-size:16px;font-weight:800;background:#000a;border:1px solid #fff4;color:var(--ink)}
+  #lbar #pause{background:#e9dcc3cc;color:#111}
+  #lbar #ende{margin-top:auto;min-height:52px;font-size:13px;line-height:1.1;background:#5a1d18b3}
+}
+@media (prefers-reduced-motion:no-preference){#banner{transition:opacity .3s}}
+</style>
+</head>
+<body>
+<div id="stage">
+  <video id="vid" playsinline muted></video>
+  <canvas id="ov"></canvas>
+  <div id="panel" hidden>
+    <div id="gait">Gangart: –</div>
+    <div class="row"><span>Pferd: Nase zur Senkrechten</span><span class="v" id="m-ang">–</span></div>
+    <div class="row"><span>Reiter: Blick nach unten</span><span class="v" id="m-gaze">–</span></div>
+    <div class="row"><span>Reiter: Oberkörper</span><span class="v" id="m-lean">–</span></div>
+    <div class="row"><span>Reiter: Handhöhe</span><span class="v" id="m-hand">–</span></div>
+    <div class="row"><span>Reiter: Ellbogen</span><span class="v" id="m-elbow">–</span></div>
+    <div class="row"><span>Reiter: Fuß vor Hüfte</span><span class="v" id="m-heel">–</span></div>
+    <div id="fps"></div><div id="cnt">Ansagen: 0</div><div id="snd">Ton: noch nicht geprüft</div>
+  </div>
+  <div id="lmbar" hidden>
+    <button id="lm-ok" style="background:#25874b">✓ Korrekt</button>
+    <button id="lm-push" style="background:#b8322a">↑ Drückt raus</button>
+    <button id="lm-behind" style="background:#9a6a1a">↓ Dahinter</button>
+    <button id="lm-flick" style="background:#24599b">〰 Flackert</button>
+    <div id="lm-info">Lernmodus: tippen, wenn es passiert</div>
+  </div>
+  <div id="lpanel" hidden>
+    <div id="l-phase">–</div>
+    <div id="l-gang">–</div>
+    <div id="l-rest">–</div>
+    <div id="l-next">–</div>
+    <div id="l-erk"></div><div id="l-cam"></div><div id="l-cnt">Ansagen: 0</div>
+  </div>
+  <div id="cd" hidden>5</div>
+  <div id="banner"></div>
+  <div id="hinweis" role="status" hidden></div>
+  <div id="bildhinweis" role="status" hidden><div id="bh-t"></div><div id="bh-u"></div></div>
+  <div id="ampel" hidden></div>
+  <div id="rec-an" hidden>● Aufnahme</div>
+  <div id="lbar" hidden>
+    <button id="pause" class="main">Pause</button>
+    <button id="weiter">Weiter</button>
+    <button id="ende">Stunde beenden</button>
+  </div>
+  <div id="bar" hidden>
+    <button id="stop" class="main">Stopp &amp; Bericht</button>
+    <button id="mute">Ton an</button>
+    <select id="freq" aria-label="Ansagen">
+      <option value="ruhig">Ansagen: wenig</option>
+      <option value="normal" selected>Ansagen: normal</option>
+      <option value="viel">Ansagen: viel</option>
+    </select>
+    <button id="test">Testansage</button>
+    <button id="lm">Lernmodus</button>
+  </div>
+</div>
+
+<div id="start">
+  <div class="card">
+    <div class="col">
+    <h1>KI-Reitcoach</h1>
+    <p class="safe">Versuch: Sicherheit geht vor, ein Mensch bleibt in der Halle.</p>
+    <label class="feld" for="lek-wahl">Lektion</label>
+    <select id="lek-wahl"></select>
+    <div class="btns">
+      <button id="go-lek" class="main">Lektion 1 starten (26 min)</button>
+      <button id="go-cam">Freies Reiten starten</button>
+    </div>
+    <div id="status">Lade Erkennung …</div>
+    </div>
+    <div class="col">
+    <details id="vorb">
+      <summary>Vorbereitung</summary>
+      <ul>
+        <li>Handy quer aufstellen, vorher mit der Kamera-App ausrichten. Pferd und Reiter ganz im Bild.</li>
+        <li>Kopfhörer der Reiterin per Bluetooth mit diesem Handy verbinden.</li>
+        <li>Safari: Seitenmenü, Symbolleiste ausblenden.</li>
+        <li>Stromsparmodus aus.</li>
+        <li>Sensor Logger: erst Reitcoach starten, Bild prüfen, dann Logger. Im Logger Kamera, Mikrofon, GPS aus.</li>
+      </ul>
+    </details>
+    <h2>Test &amp; Daten</h2>
+    <div class="klein">
+      <button id="go-kurz">Kurztest zu Fuß (5 min)</button>
+      <label class="btn" for="file">Mit Video-Datei testen</label>
+      <input type="file" id="file" accept="video/*">
+    </div>
+    <label class="schalter"><span>Messwerte mitschreiben</span><input type="checkbox" id="mw" role="switch"></label>
+    <label class="schalter"><span>Video aufnehmen <small>(Video, Mikro, Ansagen zum Teilen)</small></span><input type="checkbox" id="rec" role="switch"></label>
+    <label class="schalter"><span>Reiter-Kürzel <small>(kein Name)</small></span><input type="text" id="kz" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
+    </div>
+  </div>
+  <div id="fund" class="dlg" hidden>
+    <div class="box"><p id="fund-t"></p><div id="fund-b"></div><button id="fund-x">Später</button></div>
+  </div>
+  <div id="unsaved" hidden>
+    <div class="box">
+      <p id="uv-text">Es gibt noch einen nicht gespeicherten Bericht.</p>
+      <div class="btns2"><button id="uv-dl" class="main">Herunterladen</button><button id="uv-drop">Verwerfen</button></div>
+    </div>
+  </div>
+</div>
+
+<div id="report">
+  <h2>Bericht dieser Einheit</h2>
+  <div id="dl-info" style="color:var(--sand);margin-bottom:8px"></div>
+  <div id="rec-box"></div>
+  <div id="rep"></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button id="again">Neue Einheit</button>
+  </div>
+</div>
+
+<script type="module" src="app.js?v=2.0.14"></script>
+</body>
+</html>

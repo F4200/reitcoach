@@ -1,0 +1,619 @@
+{
+ "name": "Lektion 1",
+ "version": 1,
+ "stand": "2026-12-07",
+ "status": "ENTWURF, Freigabe offen",
+ "dauer_s": 2100,
+ "regeln": {
+  "max_pro_min": 8,
+  "min_abstand_s": 4,
+  "sperre_nach_phasenansage_s": 6,
+  "galopp_max_s": 90,
+  "phasenansage_vorrang": true,
+  "pause_taste": "stoppt den Plan; Weiter mit 3 s Vorwarnung (F15a, F15b)",
+  "korrekturen_pro_min_max": 3,
+  "namen_in_ansagen": false
+ },
+ "sprechtexte": {
+  "F01": "Die Stunde beginnt. Bitte in den Schritt.",
+  "F02": "Zügel lang, raumgreifend.",
+  "F03": "Zügel aufnehmen.",
+  "F04": "Gleich Trab.",
+  "F05": "Setz dich hin.",
+  "F06": "Antraben.",
+  "F07": "Gleich Schritt.",
+  "F08": "Durchparieren zum Schritt.",
+  "F09": "Handwechsel.",
+  "F10": "Schrittpause, Zügel lang.",
+  "F11": "Gleich Galopp, auf dem Zirkel bleiben.",
+  "F12": "Angaloppieren.",
+  "F13": "Durchparieren zum Trab.",
+  "F14": "Zügel lang. Sehr gut gemacht.",
+  "F15a": "Pause.",
+  "F15b": "Weiter in drei Sekunden.",
+  "F16": "Die Stunde ist zu Ende.",
+  "H01": "Hinten aktivieren.",
+  "H02": "Außen annehmen.",
+  "H03": "Innen loslassen.",
+  "H04": "Fleißig, fleißig.",
+  "H05": "Vorne loslassen.",
+  "H06": "Nicht schneller, fleißiger.",
+  "H07": "Auf dem Zirkel bleiben.",
+  "H08": "Zirkel runder.",
+  "H09": "Mehr um den inneren Schenkel biegen.",
+  "H10": "Lass sie in die Tiefe.",
+  "H11": "Hals lang.",
+  "H12": "Länger sitzen.",
+  "H13": "Brust auf, Schultern zurück.",
+  "H14": "Nicht so fest, lockerer.",
+  "H15": "Ruhig atmen.",
+  "L01": "Sehr gut.",
+  "L02": "Genau.",
+  "L03": "Toll.",
+  "L04": "Jetzt ist es besser.",
+  "L05": "Sehr schön."
+ },
+ "segmente": [
+  {
+   "id": "S1",
+   "start_s": 0,
+   "ende_s": 240,
+   "gang": "Schritt",
+   "hand": "rechts",
+   "phase": "Schritt lösen",
+   "pool_hilfen": [
+    "H11",
+    "H12",
+    "H13",
+    "H15"
+   ],
+   "pool_lob": [
+    "L01"
+   ],
+   "hilfen_pro_min": 3
+  },
+  {
+   "id": "S2",
+   "start_s": 240,
+   "ende_s": 480,
+   "gang": "Schritt",
+   "hand": "links",
+   "phase": "Schritt lösen",
+   "pool_hilfen": [
+    "H11",
+    "H12",
+    "H13",
+    "H15"
+   ],
+   "pool_lob": [
+    "L01"
+   ],
+   "hilfen_pro_min": 3
+  },
+  {
+   "id": "S3",
+   "start_s": 480,
+   "ende_s": 660,
+   "gang": "Schritt",
+   "hand": "links",
+   "phase": "Aufnehmen",
+   "pool_hilfen": [
+    "H02",
+    "H03",
+    "H07",
+    "H09"
+   ],
+   "pool_lob": [
+    "L02"
+   ],
+   "hilfen_pro_min": 4
+  },
+  {
+   "id": "T1",
+   "start_s": 660,
+   "ende_s": 830,
+   "gang": "Trab",
+   "hand": "rechts",
+   "phase": "Trab rechts",
+   "pool_hilfen": [
+    "H01",
+    "H02",
+    "H03",
+    "H04",
+    "H05",
+    "H07",
+    "H08",
+    "H10"
+   ],
+   "pool_lob": [
+    "L01",
+    "L02",
+    "L03",
+    "L04",
+    "L05"
+   ],
+   "hilfen_pro_min": 6
+  },
+  {
+   "id": "S4",
+   "start_s": 830,
+   "ende_s": 870,
+   "gang": "Schritt",
+   "hand": "rechts",
+   "phase": "Trab rechts",
+   "pool_hilfen": [
+    "H15"
+   ],
+   "pool_lob": [],
+   "hilfen_pro_min": 1
+  },
+  {
+   "id": "T2",
+   "start_s": 870,
+   "ende_s": 1020,
+   "gang": "Trab",
+   "hand": "rechts",
+   "phase": "Trab rechts",
+   "pool_hilfen": [
+    "H01",
+    "H02",
+    "H03",
+    "H04",
+    "H05",
+    "H07",
+    "H08",
+    "H10"
+   ],
+   "pool_lob": [
+    "L01",
+    "L02",
+    "L03",
+    "L04",
+    "L05"
+   ],
+   "hilfen_pro_min": 6
+  },
+  {
+   "id": "P1",
+   "start_s": 1020,
+   "ende_s": 1140,
+   "gang": "Schritt",
+   "hand": "wechsel",
+   "phase": "Pause",
+   "pool_hilfen": [
+    "H15"
+   ],
+   "pool_lob": [],
+   "hilfen_pro_min": 1
+  },
+  {
+   "id": "T3",
+   "start_s": 1140,
+   "ende_s": 1310,
+   "gang": "Trab",
+   "hand": "links",
+   "phase": "Trab links",
+   "pool_hilfen": [
+    "H01",
+    "H02",
+    "H03",
+    "H04",
+    "H05",
+    "H07",
+    "H08",
+    "H10"
+   ],
+   "pool_lob": [
+    "L01",
+    "L02",
+    "L03",
+    "L04",
+    "L05"
+   ],
+   "hilfen_pro_min": 6
+  },
+  {
+   "id": "S5",
+   "start_s": 1310,
+   "ende_s": 1350,
+   "gang": "Schritt",
+   "hand": "links",
+   "phase": "Trab links",
+   "pool_hilfen": [
+    "H15"
+   ],
+   "pool_lob": [],
+   "hilfen_pro_min": 1
+  },
+  {
+   "id": "T4",
+   "start_s": 1350,
+   "ende_s": 1500,
+   "gang": "Trab",
+   "hand": "links",
+   "phase": "Trab links",
+   "pool_hilfen": [
+    "H01",
+    "H02",
+    "H03",
+    "H04",
+    "H05",
+    "H07",
+    "H08",
+    "H10"
+   ],
+   "pool_lob": [
+    "L01",
+    "L02",
+    "L03",
+    "L04",
+    "L05"
+   ],
+   "hilfen_pro_min": 6
+  },
+  {
+   "id": "S6",
+   "start_s": 1500,
+   "ende_s": 1520,
+   "gang": "Schritt",
+   "hand": "links",
+   "phase": "Galopp",
+   "pool_hilfen": [],
+   "pool_lob": [],
+   "hilfen_pro_min": 0
+  },
+  {
+   "id": "T5",
+   "start_s": 1520,
+   "ende_s": 1550,
+   "gang": "Trab",
+   "hand": "links",
+   "phase": "Galopp",
+   "pool_hilfen": [
+    "H07",
+    "H01"
+   ],
+   "pool_lob": [
+    "L01"
+   ],
+   "hilfen_pro_min": 4
+  },
+  {
+   "id": "G1",
+   "start_s": 1550,
+   "ende_s": 1625,
+   "gang": "Galopp",
+   "hand": "links",
+   "phase": "Galopp",
+   "pool_hilfen": [
+    "H04",
+    "H06",
+    "H12",
+    "H14"
+   ],
+   "pool_lob": [
+    "L01",
+    "L02",
+    "L03"
+   ],
+   "hilfen_pro_min": 5
+  },
+  {
+   "id": "T6",
+   "start_s": 1625,
+   "ende_s": 1650,
+   "gang": "Trab",
+   "hand": "links",
+   "phase": "Galopp",
+   "pool_hilfen": [
+    "H11"
+   ],
+   "pool_lob": [
+    "L02"
+   ],
+   "hilfen_pro_min": 3
+  },
+  {
+   "id": "S7",
+   "start_s": 1650,
+   "ende_s": 1740,
+   "gang": "Schritt",
+   "hand": "wechsel",
+   "phase": "Galopp",
+   "pool_hilfen": [
+    "H15"
+   ],
+   "pool_lob": [],
+   "hilfen_pro_min": 1
+  },
+  {
+   "id": "T7",
+   "start_s": 1740,
+   "ende_s": 1770,
+   "gang": "Trab",
+   "hand": "rechts",
+   "phase": "Galopp",
+   "pool_hilfen": [
+    "H07",
+    "H01"
+   ],
+   "pool_lob": [
+    "L01"
+   ],
+   "hilfen_pro_min": 4
+  },
+  {
+   "id": "G2",
+   "start_s": 1770,
+   "ende_s": 1845,
+   "gang": "Galopp",
+   "hand": "rechts",
+   "phase": "Galopp",
+   "pool_hilfen": [
+    "H04",
+    "H06",
+    "H12",
+    "H14"
+   ],
+   "pool_lob": [
+    "L01",
+    "L02",
+    "L03"
+   ],
+   "hilfen_pro_min": 5
+  },
+  {
+   "id": "T8",
+   "start_s": 1845,
+   "ende_s": 1870,
+   "gang": "Trab",
+   "hand": "rechts",
+   "phase": "Galopp",
+   "pool_hilfen": [
+    "H11"
+   ],
+   "pool_lob": [
+    "L02"
+   ],
+   "hilfen_pro_min": 3
+  },
+  {
+   "id": "A1",
+   "start_s": 1870,
+   "ende_s": 2100,
+   "gang": "Schritt",
+   "hand": "frei",
+   "phase": "Abreiten",
+   "pool_hilfen": [
+    "H15",
+    "H11"
+   ],
+   "pool_lob": [
+    "L01"
+   ],
+   "hilfen_pro_min": 2
+  }
+ ],
+ "feste_ansagen": [
+  {
+   "t_s": 0,
+   "id": "F01",
+   "text": "Die Stunde beginnt. Bitte in den Schritt."
+  },
+  {
+   "t_s": 20,
+   "id": "F02",
+   "text": "Zügel lang, raumgreifend."
+  },
+  {
+   "t_s": 240,
+   "id": "F09",
+   "text": "Handwechsel."
+  },
+  {
+   "t_s": 480,
+   "id": "F03",
+   "text": "Zügel aufnehmen."
+  },
+  {
+   "t_s": 650,
+   "id": "F04",
+   "text": "Gleich Trab."
+  },
+  {
+   "t_s": 656,
+   "id": "F05",
+   "text": "Setz dich hin."
+  },
+  {
+   "t_s": 660,
+   "id": "F06",
+   "text": "Antraben."
+  },
+  {
+   "t_s": 820,
+   "id": "F07",
+   "text": "Gleich Schritt."
+  },
+  {
+   "t_s": 830,
+   "id": "F08",
+   "text": "Durchparieren zum Schritt."
+  },
+  {
+   "t_s": 860,
+   "id": "F04",
+   "text": "Gleich Trab."
+  },
+  {
+   "t_s": 866,
+   "id": "F05",
+   "text": "Setz dich hin."
+  },
+  {
+   "t_s": 870,
+   "id": "F06",
+   "text": "Antraben."
+  },
+  {
+   "t_s": 1010,
+   "id": "F07",
+   "text": "Gleich Schritt."
+  },
+  {
+   "t_s": 1020,
+   "id": "F08",
+   "text": "Durchparieren zum Schritt."
+  },
+  {
+   "t_s": 1026,
+   "id": "F10",
+   "text": "Schrittpause, Zügel lang."
+  },
+  {
+   "t_s": 1040,
+   "id": "F09",
+   "text": "Handwechsel."
+  },
+  {
+   "t_s": 1130,
+   "id": "F04",
+   "text": "Gleich Trab."
+  },
+  {
+   "t_s": 1136,
+   "id": "F05",
+   "text": "Setz dich hin."
+  },
+  {
+   "t_s": 1140,
+   "id": "F06",
+   "text": "Antraben."
+  },
+  {
+   "t_s": 1300,
+   "id": "F07",
+   "text": "Gleich Schritt."
+  },
+  {
+   "t_s": 1310,
+   "id": "F08",
+   "text": "Durchparieren zum Schritt."
+  },
+  {
+   "t_s": 1340,
+   "id": "F04",
+   "text": "Gleich Trab."
+  },
+  {
+   "t_s": 1346,
+   "id": "F05",
+   "text": "Setz dich hin."
+  },
+  {
+   "t_s": 1350,
+   "id": "F06",
+   "text": "Antraben."
+  },
+  {
+   "t_s": 1490,
+   "id": "F07",
+   "text": "Gleich Schritt."
+  },
+  {
+   "t_s": 1500,
+   "id": "F08",
+   "text": "Durchparieren zum Schritt."
+  },
+  {
+   "t_s": 1510,
+   "id": "F04",
+   "text": "Gleich Trab."
+  },
+  {
+   "t_s": 1520,
+   "id": "F06",
+   "text": "Antraben."
+  },
+  {
+   "t_s": 1540,
+   "id": "F11",
+   "text": "Gleich Galopp, auf dem Zirkel bleiben."
+  },
+  {
+   "t_s": 1550,
+   "id": "F12",
+   "text": "Angaloppieren."
+  },
+  {
+   "t_s": 1625,
+   "id": "F13",
+   "text": "Durchparieren zum Trab."
+  },
+  {
+   "t_s": 1640,
+   "id": "F07",
+   "text": "Gleich Schritt."
+  },
+  {
+   "t_s": 1650,
+   "id": "F08",
+   "text": "Durchparieren zum Schritt."
+  },
+  {
+   "t_s": 1656,
+   "id": "F10",
+   "text": "Schrittpause, Zügel lang."
+  },
+  {
+   "t_s": 1690,
+   "id": "F09",
+   "text": "Handwechsel."
+  },
+  {
+   "t_s": 1730,
+   "id": "F04",
+   "text": "Gleich Trab."
+  },
+  {
+   "t_s": 1740,
+   "id": "F06",
+   "text": "Antraben."
+  },
+  {
+   "t_s": 1760,
+   "id": "F11",
+   "text": "Gleich Galopp, auf dem Zirkel bleiben."
+  },
+  {
+   "t_s": 1770,
+   "id": "F12",
+   "text": "Angaloppieren."
+  },
+  {
+   "t_s": 1845,
+   "id": "F13",
+   "text": "Durchparieren zum Trab."
+  },
+  {
+   "t_s": 1860,
+   "id": "F07",
+   "text": "Gleich Schritt."
+  },
+  {
+   "t_s": 1870,
+   "id": "F08",
+   "text": "Durchparieren zum Schritt."
+  },
+  {
+   "t_s": 1880,
+   "id": "F14",
+   "text": "Zügel lang. Sehr gut gemacht."
+  },
+  {
+   "t_s": 2090,
+   "id": "F16",
+   "text": "Die Stunde ist zu Ende."
+  }
+ ]
+}
