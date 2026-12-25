@@ -1,5 +1,5 @@
 // KI-Reitcoach – Kernlogik (läuft im Browser und in Node zum Testen)
-export const S = 320;               // Modell-Eingangsgröße
+export const S = 320;               // Größe der Umriss-Maske für die Kopfhaltung (headGeom)
 const HORSE = 17;
 
 // ---------- Schwellen der Gangerkennung (später Teil des Pferdeprofils) ----------
@@ -117,6 +117,27 @@ export const VERFOLGUNG = {
   MISS_SUCHE: 2,       // 1. Fehlbild: Ausschnitt größer; ab so vielen Fehlbildern hintereinander: ganzes Bild absuchen (v2.0.13: 4)
   RAND_X: 0.15, RAND_OBEN: 0.8, RAND_UNTEN: 0.08, // Ausschnitt um die Pferdebox (Anteil Boxbreite/-höhe)
   RAND_VERLOREN: 0.6,  // nach einem Fehlbild je Seite so viel größer (Schwenk)
+  // v2.1: zwischen zwei Rahmen-Bildern wird der Rahmen mitgeführt statt eingefroren
+  MITFUEHREN: 'punkte', // 'punkte' = Verschiebung der Reiterin-Punkte (Rumpf), sonst Geschwindigkeit der letzten zwei Rahmen; 'aus' = einfrieren wie v2.0.14
+  MITFUEHREN_MAX: 0.25, // höchstens so viel Rahmenbreite je Bild verschieben
+};
+
+// ---------- v2.1: Modelle, eine Einstellung je Aufgabe (austauschbar) ----------
+// art: wie die Ausgabe gelesen wird (yolox | simcc | rtmins). Pfade relativ zu v21/.
+export const MODELLE = {
+  pferd: { datei: 'modelle/pferd_yolox_tiny_256.onnx', art: 'yolox', S: 256, MIN: 0.3 },
+  reiterin: { datei: 'modelle/reiterin_rtmpose_t_aic.onnx', art: 'simcc', W: 192, H: 256, KC_FAKTOR: 2 }, // Sicherheit x2 = Skala der App (Schwelle 0,4), geprüft im Modellvergleich
+  kopf: { datei: 'modelle/kopf_rtmdet_ins_tiny_320.onnx', art: 'rtmins', S: 320, MIN: 0.3, ALLE_S: 1 }, // Umriss für die Kopfhaltung, 1x je Sekunde
+};
+// v2.1: Reiterin absichern
+export const REITERIN = {
+  NACHFUEHREN_S: 1.0,   // so lange gilt der Ausschnitt aus den Punkten des letzten guten Bildes
+  RAND: [0.12, 0.12, 0.12, 0.1], // Ausschnitt um die sicheren Punkte (links, oben, rechts, unten; Anteil der Punktbreite/-höhe)
+  REL: [0.35, -0.396, 0.623, 0.477], // Ausschnitt aus dem Pferderahmen, wenn es keine Punkte gibt (Median 21.12., Modellvergleich)
+  HUEFTE_OBEN: -0.3, HUEFTE_UNTEN: 0.5, // Hüfte zwischen diesen Anteilen der Pferdehöhe ab Oberkante des Pferderahmens
+  HUEFTE_X: 0.1,        // Hüfte innerhalb des Pferderahmens, Rand so viel Breite
+  RUMPF_MIN: 0.12, RUMPF_MAX: 1.1, // Schulter über der Hüfte, Abstand in Pferdehöhen
+  GANG_AUCH_UNSICHER: true, // Gang-Signale auch aus Punkten, denen nur Hüfte oder Schulter fehlt (falsch liegende Punkte nie)
 };
 
 // ---------- Hilfen ----------
@@ -125,45 +146,67 @@ const median = a => { if (!a.length) return null; const b = [...a].sort((x, y) =
 const std = a => { if (a.length < 2) return null; const m = a.reduce((s, v) => s + v, 0) / a.length; return Math.sqrt(a.reduce((s, v) => s + (v - m) ** 2, 0) / a.length); };
 const deg = r => r * 180 / Math.PI;
 
-// ---------- Ausgaben der Modelle lesen ----------
-// seg: out0 [1,116,N], out1 [1,32,80,80]; patch-Koordinaten (0..S)
-export function decodeHorse(out0, out1, N = 2100, minConf = 0.3) {
-  let best = -1, bs = minConf;
-  for (let i = 0; i < N; i++) { const s = out0[(4 + HORSE) * N + i]; if (s > bs) { bs = s; best = i; } }
-  if (best < 0) return null;
-  const cx = out0[best], cy = out0[N + best], w = out0[2 * N + best], h = out0[3 * N + best];
-  const box = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
-  const coef = new Float32Array(32); for (let k = 0; k < 32; k++) coef[k] = out0[(84 + k) * N + best];
-  // Maske 80x80 -> bilinear auf SxS, nur innerhalb der Box
-  const P = 80, low = new Float32Array(P * P);
-  for (let k = 0; k < 32; k++) { const c = coef[k], off = k * P * P; for (let j = 0; j < P * P; j++) low[j] += c * out1[off + j]; }
-  const mask = new Uint8Array(S * S), r = P / S;
-  const x0 = Math.max(0, Math.floor(box[0])), x1 = Math.min(S - 1, Math.ceil(box[2])), y0 = Math.max(0, Math.floor(box[1])), y1 = Math.min(S - 1, Math.ceil(box[3]));
-  for (let y = y0; y <= y1; y++) {
-    const fy = Math.min(P - 1.001, Math.max(0, (y + 0.5) * r - 0.5)), iy = fy | 0, dy = fy - iy;
-    for (let x = x0; x <= x1; x++) {
-      const fx = Math.min(P - 1.001, Math.max(0, (x + 0.5) * r - 0.5)), ix = fx | 0, dx = fx - ix;
-      const v = low[iy * P + ix] * (1 - dx) * (1 - dy) + low[iy * P + ix + 1] * dx * (1 - dy) + low[(iy + 1) * P + ix] * (1 - dx) * dy + low[(iy + 1) * P + ix + 1] * dx * dy;
-      if (v > 0) mask[y * S + x] = 1;   // sigmoid(v)>0.5  <=> v>0
-    }
-  }
-  return { box, conf: bs, mask };
+// ---------- v2.1: Ausgaben der Modelle lesen (YOLOX, RTMPose SimCC, RTMDet-Ins). Kein YOLO mehr. ----------
+// Eingang aller Ausschnitte: RGB 0..1, Kanäle hintereinander. YOLOX will BGR 0..255 (wird hier umgerechnet), RTMPose und RTMDet normieren selbst.
+const GITTER = {};
+const gitter = (n, st) => GITTER[n + '/' + st] ??= (() => { const a = []; for (const s of st) { const k = Math.ceil(n / s); for (let y = 0; y < k; y++) for (let x = 0; x < k; x++) a.push([x, y, s]); } return a; })();
+export function eingabe(m, d) {
+  if (m.art !== 'yolox') return d;
+  const n = d.length / 3, o = new Float32Array(d.length);
+  for (let k = 0; k < 3; k++) { const q = (2 - k) * n, p = k * n; for (let i = 0; i < n; i++) o[p + i] = d[q + i] * 255; }
+  return o;
 }
-// pose: out0 [1,56,N]
-export function decodePersons(out0, N = 2100, minConf = 0.35) {
-  const c = [];
-  for (let i = 0; i < N; i++) { const s = out0[4 * N + i]; if (s > minConf) c.push([s, i]); }
-  c.sort((a, b) => b[0] - a[0]);
-  const res = [];
-  for (const [s, i] of c) {
-    const cx = out0[i], cy = out0[N + i], w = out0[2 * N + i], h = out0[3 * N + i];
-    const box = [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2];
-    if (res.some(p => iou(p.box, box) > 0.5)) continue;
-    const kp = [], kc = [];
-    for (let k = 0; k < 17; k++) { kp.push([out0[(5 + 3 * k) * N + i], out0[(6 + 3 * k) * N + i]]); kc.push(out0[(7 + 3 * k) * N + i]); }
-    res.push({ box, conf: s, kp, kc }); if (res.length >= 5) break;
+const nms = (c, k = 5) => { c.sort((a, b) => b.conf - a.conf); const r = []; for (const x of c) { if (r.some(y => iou(x.box, y.box) > .5)) continue; r.push(x); if (r.length >= k) break; } return r; };
+// Rahmen-Modell (yolox | rtmins) -> { pferd: [{box, conf, i}], mensch: [...] }, Koordinaten im Ausschnitt
+export function liesRahmen(m, o, min = m.MIN ?? 0.3) {
+  const H = [], P = [];
+  if (m.art === 'yolox') {
+    const a = o.output.data, g = gitter(m.S, [8, 16, 32]);
+    for (let i = 0; i < g.length; i++) { const q = i * 85, ob = a[q + 4]; if (ob < min) continue;
+      for (const [z, c] of [[H, HORSE], [P, 0]]) { const s = ob * a[q + 5 + c]; if (s > min) { const [gx, gy, st] = g[i], x = (a[q] + gx) * st, y = (a[q + 1] + gy) * st, w = Math.exp(a[q + 2]) * st, h = Math.exp(a[q + 3]) * st; z.push({ conf: s, i, box: [x - w / 2, y - h / 2, x + w / 2, y + h / 2] }); } } }
+  } else if (m.art === 'rtmins') {
+    const c = o.cls.data, b = o.box.data;
+    for (let i = 0; i < c.length / 2; i++) for (const [z, k] of [[H, 0], [P, 1]]) if (c[2 * i + k] > min) z.push({ conf: c[2 * i + k], i, box: [b[4 * i], b[4 * i + 1], b[4 * i + 2], b[4 * i + 3]] });
   }
-  return res;
+  return { pferd: nms(H), mensch: nms(P) };
+}
+// Umriss RTMDet-Ins: dynamische Faltung in 1/8 Auflösung, hochgerechnet auf S x S (für headGeom)
+export function maskeIns(m, o, h) {
+  const n = m.S / 8, K = o.kern.data.subarray(h.i * 169, h.i * 169 + 169), F = o.mask.data, [gx, gy, st] = gitter(m.S, [8, 16, 32])[h.i];
+  const w1 = K.subarray(0, 80), w2 = K.subarray(80, 144), w3 = K.subarray(144, 152), b1 = K.subarray(152, 160), b2 = K.subarray(160, 168), b3 = K[168], low = new Float32Array(n * n), a = new Float32Array(10), c = new Float32Array(8);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { const j = y * n + x; a[0] = (gx * st - x * 8) / (st * 8); a[1] = (gy * st - y * 8) / (st * 8); for (let k = 0; k < 8; k++) a[2 + k] = F[k * n * n + j];
+    for (let u = 0; u < 8; u++) { let s = b1[u]; for (let k = 0; k < 10; k++) s += w1[u * 10 + k] * a[k]; c[u] = s > 0 ? s : 0; } let z = b3; for (let u = 0; u < 8; u++) { let s = b2[u]; for (let k = 0; k < 8; k++) s += w2[u * 8 + k] * c[k]; if (s > 0) z += w3[u] * s; } low[j] = z; }
+  const r = n / S, f = m.S / S, mask = new Uint8Array(S * S), B = h.box.map(v => v / f);
+  for (let y = Math.max(0, Math.floor(B[1])); y <= Math.min(S - 1, Math.ceil(B[3])); y++) { const fy = Math.min(n - 1.001, Math.max(0, (y + .5) * r - .5)), iy = fy | 0, dy = fy - iy;
+    for (let x = Math.max(0, Math.floor(B[0])); x <= Math.min(S - 1, Math.ceil(B[2])); x++) { const fx = Math.min(n - 1.001, Math.max(0, (x + .5) * r - .5)), ix = fx | 0, dx = fx - ix;
+      if (low[iy * n + ix] * (1 - dx) * (1 - dy) + low[iy * n + ix + 1] * dx * (1 - dy) + low[(iy + 1) * n + ix] * (1 - dx) * dy + low[(iy + 1) * n + ix + 1] * dx * dy > 0) mask[y * S + x] = 1; } }
+  return mask;
+}
+// RTMPose SimCC: o.x [17, 2*W], o.y [17, 2*H] -> Punkte im Ausschnitt, Sicherheit auf App-Skala
+export function liesPunkte(m, o) {
+  const X = o.x.data, Y = o.y.data, nx = 2 * m.W, ny = 2 * m.H, kp = [], kc = [];
+  for (let k = 0; k < 17; k++) { let ix = 0, iy = 0; for (let i = 1; i < nx; i++) if (X[k * nx + i] > X[k * nx + ix]) ix = i; for (let i = 1; i < ny; i++) if (Y[k * ny + i] > Y[k * ny + iy]) iy = i;
+    kp.push([ix / 2, iy / 2]); kc.push(Math.min(X[k * nx + ix], Y[k * ny + iy]) * m.KC_FAKTOR); }
+  return { kp, kc };
+}
+// Rahmen aus den sicheren Punkten
+export function punkteRahmen(kp, kc, min = 0.4) { const g = kp.filter((_, i) => kc[i] > min); if (g.length < 4) return null; const x = g.map(p => p[0]), y = g.map(p => p[1]); return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)]; }
+// Ausschnitt für RTMPose: Seitenverhältnis W:H, 25 % Rand (wie im Modellvergleich)
+export function reiterinAusschnitt(m, b) { const cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2, asp = m.W / m.H; let w = b[2] - b[0], h = b[3] - b[1]; if (w > h * asp) h = w / asp; else w = h * asp; w *= 1.25; h *= 1.25; return [cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2]; }
+export const ausPferd = h => { const w = h[2] - h[0], H = h[3] - h[1], R = REITERIN.REL; return [h[0] + R[0] * w, h[1] + R[1] * H, h[0] + R[2] * w, h[1] + R[3] * H]; };
+// v2.1: Liegen die Punkte plausibel auf dem Pferd? Hüfte im oberen Teil des Pferderahmens, Schulter darüber.
+export function reiterinPlausibel(p, hb) {
+  if (!p || !hb) return { ok: false, grund: 'keine Punkte' };
+  const R = REITERIN, H = hb[3] - hb[1], W = hb[2] - hb[0], k = p.kp, c = p.kc;
+  const hi = c[11] >= c[12] ? 11 : 12, si = c[5] >= c[6] ? 5 : 6;
+  if (c[hi] <= 0.4) return { ok: false, grund: 'Hüfte unsicher' };
+  if (c[si] <= 0.4) return { ok: false, grund: 'Schulter unsicher' };
+  const hy = (k[hi][1] - hb[1]) / H;
+  if (hy < R.HUEFTE_OBEN || hy > R.HUEFTE_UNTEN) return { ok: false, grund: 'Hüfte nicht im oberen Teil' };
+  if (k[hi][0] < hb[0] - R.HUEFTE_X * W || k[hi][0] > hb[2] + R.HUEFTE_X * W) return { ok: false, grund: 'Hüfte neben dem Pferd' };
+  const rumpf = (k[hi][1] - k[si][1]) / H;
+  if (rumpf < R.RUMPF_MIN || rumpf > R.RUMPF_MAX) return { ok: false, grund: 'Schulter nicht über der Hüfte' };
+  return { ok: true, grund: null };
 }
 function iou(a, b) { const ix = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])), iy = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1])); const u = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - ix * iy; return u > 0 ? ix * iy / u : 0; }
 
@@ -302,53 +345,171 @@ const TEMPO = {
 };
 const pick = a => a[Math.floor(Math.random() * a.length)];
 
+// ---------- v2.1: Schwenk, Tempo und Hand ----------
+export const SCHWENK = {
+  BREITE: 160,         // kleines Graubild für den Hintergrund (Höhe nach Seitenverhältnis)
+  KACHEL: 16, N: 12,   // so viele Kacheln mit der meisten Struktur, außerhalb von Pferd und Reiterin
+  R_X: 18, R_Y: 6,     // Suchbereich je Bild in Punkten des Graubilds (18 von 160 = 11 % Bildbreite)
+  MIN_KACHELN: 4, EINIG_PX: 1.5, MIN_EINIG: 0.5, // gilt nur, wenn mindestens die Hälfte der Kacheln dasselbe sagt
+};
+export const TEMPO_MESS = {
+  FENSTER_S: 3, MIN_S: 1.2, MAX_DT: 0.5, // Tempo aus frischen Pferderahmen der letzten 3 s (mindestens 1,2 s Messzeit, Abstand höchstens 0,5 s)
+  F: 0.8125,           // Brennweite in Bildbreiten (geschätzt, wie Modellvergleich Schritt 5: 390 bei 480)
+  TIEFE_GEWICHT: 0.5, TIEFE_MAX: 3, // auf die Kamera zu oder weg: Boxgröße halb mitzählen, begrenzt
+  SCHRITT_MAX: 1.0,    // Pferdehöhen je Sekunde: darunter Schritt/Halt, darüber Trab/Galopp (Modellvergleich Schritt 5, 10 B/s)
+};
+export const HAND = {
+  FENSTER_S: 3,        // ca. 3 s glätten
+  SCHWENK_MIN: 0.04,   // Kamera dreht mindestens so viele Bildbreiten je Sekunde
+  QUER_MIN: 0.3,       // Pferd bewegt sich mindestens so viele Pferdehöhen je Sekunde quer
+  BLICK_ANTEIL: 0.7,   // so viele Bilder mit gleicher Blickrichtung der Reiterin
+  BESTAETIGEN_S: 2,    // neue Hand erst nach 2 gleichen Sekunden (beim Wechsel dazwischen "unsicher")
+  HALTEN_S: 5,         // ohne Angabe bleibt die Hand so lange, danach unsicher
+  DREH_PAARE: 30,      // so viele Bilder mit Schwenk und Drehsensor, bis der Drehsensor umgerechnet werden kann
+};
+// Ausgesparter Bereich (Pferd und Reiterin) im Graubild
+export function sperrRahmen(b, W, H, g) { const w = b[2] - b[0], h = b[3] - b[1], fx = g.w / W, fy = g.h / H; return [(b[0] - 0.2 * w) * fx, (b[1] - 1.0 * h) * fy, (b[2] + 0.2 * w) * fx, (b[3] + 0.15 * h) * fy]; }
+// Verschiebung des Hintergrunds zwischen zwei Bildern: Kacheln mit viel Struktur, grob (halbe Größe) und fein gesucht, Median
+export class Schwenk {
+  constructor() { this.vor = null; }
+  step(g, sperr) {
+    const vor = this.vor; this.vor = g; if (!vor || vor.w !== g.w || vor.h !== g.h) return null;
+    const C = SCHWENK, K = C.KACHEL, W = g.w, H = g.h, A = vor.d, B = g.d, kand = [];
+    for (let y = C.R_Y + 2; y + K + C.R_Y + 2 <= H; y += K / 2) for (let x = C.R_X + 2; x + K + C.R_X + 2 <= W; x += K / 2) {
+      if (sperr && x + K > sperr[0] && x < sperr[2] && y + K > sperr[1] && y < sperr[3]) continue;
+      let s = 0; for (let j = y; j < y + K; j++) for (let i = x; i < x + K; i++) { const p = j * W + i; s += Math.abs(A[p + 1] - A[p]) + Math.abs(A[p + W] - A[p]); }
+      kand.push([s, x, y]);
+    }
+    kand.sort((a, b) => b[0] - a[0]); const wahl = [];
+    for (const k of kand) { if (wahl.length >= C.N) break; if (k[0] < K * K * 2) break; if (wahl.some(w => Math.abs(w[1] - k[1]) < K && Math.abs(w[2] - k[2]) < K)) continue; wahl.push(k); }
+    if (wahl.length < C.MIN_KACHELN) return null;
+    const sad = (x, y, dx, dy, st) => { let s = 0; for (let j = 0; j < K; j += st) { const a = (y + j) * W + x, b = (y + j + dy) * W + x + dx; for (let i = 0; i < K; i += st) s += Math.abs(A[a + i] - B[b + i]); } return s; };
+    const ds = [];
+    for (const [, x, y] of wahl) {
+      let best = [1e9, 0, 0];
+      for (let dy = -C.R_Y; dy <= C.R_Y; dy += 2) for (let dx = -C.R_X; dx <= C.R_X; dx += 2) { const s = sad(x, y, dx, dy, 2); if (s < best[0]) best = [s, dx, dy]; }
+      const [, bx, by] = best; best = [1e9, bx, by];
+      for (let dy = Math.max(-C.R_Y, by - 1); dy <= Math.min(C.R_Y, by + 1); dy++) for (let dx = Math.max(-C.R_X, bx - 1); dx <= Math.min(C.R_X, bx + 1); dx++) { const s = sad(x, y, dx, dy, 1); if (s < best[0]) best = [s, dx, dy]; }
+      ds.push([best[1], best[2]]);
+    }
+    const mx = median(ds.map(d => d[0])), my = median(ds.map(d => d[1])), einig = ds.filter(d => Math.abs(d[0] - mx) <= C.EINIG_PX && Math.abs(d[1] - my) <= C.EINIG_PX).length / ds.length;
+    if (einig < C.MIN_EINIG) return null;
+    return { dx: mx, dy: my, q: +einig.toFixed(2), n: ds.length }; // positiv = Hintergrund wandert nach rechts/unten
+  }
+}
+// Tempo (Pferdehöhen je Sekunde, Schwenk herausgerechnet) und Hand aus Schwenk, Drehsensor und Laufrichtung
+export class Bewegung {
+  constructor() { this.E = []; this.K = []; this.B = []; this.vorFrisch = null; this.pan = 0; this.panOk = true; this.vorT = null; this.dreh = []; this.k = null; this.hand = null; this.kand = null; this.kandN = 0; this.handT = -99; this.roh = []; this.w = null; }
+  bild(r, frameW) {
+    const t = r.t, dt = this.vorT === null ? null : t - this.vorT; this.vorT = t;
+    // Kameradrehung dieses Bildes in Bildpunkten: Hintergrund, sonst Drehsensor (sobald umgerechnet)
+    let px = null, q = null;
+    if (r.schwenk) { px = r.schwenk.dx; q = 'bild'; if (r.dreh != null && dt > 0 && Math.abs(r.dreh) > 5) { this.dreh.push([px / dt, r.dreh]); if (this.dreh.length > 600) this.dreh.shift(); if (this.dreh.length >= HAND.DREH_PAARE) { let a = 0, b = 0; for (const [x, y] of this.dreh) { a += x * y; b += y * y; } this.k = a / b; } } }
+    else if (r.dreh != null && this.k !== null && dt > 0 && dt < 0.5) { px = this.k * r.dreh * dt; q = 'dreh'; }
+    r.kamQuelle = q;
+    if (px !== null && dt > 0 && dt < 0.5) this.K.push({ t, v: px / frameW / dt });
+    if (px === null && dt !== null) this.panOk = false;
+    if (px !== null) this.pan += px;
+    if (r.segFrisch && r.hb) {
+      const v = this.vorFrisch, h = r.hb;
+      if (v && t - v.t <= TEMPO_MESS.MAX_DT && this.panOk) {
+        const c = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], Hm = ((h[3] - h[1]) + (v.hb[3] - v.hb[1])) / 2;
+        this.E.push({ t, dt: t - v.t, dx: (c(h)[0] - c(v.hb)[0] - this.pan) / Hm, z: Math.log((h[3] - h[1]) / (v.hb[3] - v.hb[1])) * TEMPO_MESS.F * frameW / Hm });
+      }
+      this.vorFrisch = { t, hb: h }; this.pan = 0; this.panOk = true;
+    } else if (!r.hb) { this.vorFrisch = null; this.pan = 0; }
+    if (r.blickLinks !== null && r.blickLinks !== undefined) this.B.push({ t, l: r.blickLinks });
+    const alt = t - Math.max(TEMPO_MESS.FENSTER_S, HAND.FENSTER_S) - 1; for (const a of [this.E, this.K, this.B]) while (a.length && a[0].t <= alt) a.shift();
+  }
+  // einmal je Sekunde: Tempo und Hand für die letzten 3 s
+  sekunde(t) {
+    const TM = TEMPO_MESS, HD = HAND, w = { tempo: null, quer: null, tiefe: null, tempo_grund: null, kam: null, hand_kam: null, hand_blick: null, hand_quer: null };
+    const e = this.E.filter(x => x.t > t - TM.FENSTER_S), T = e.reduce((s, x) => s + x.dt, 0);
+    if (T < TM.MIN_S) w.tempo_grund = 'zu wenig Messung';
+    else { const L = e.reduce((s, x) => s + x.dx, 0) / T, R = e.reduce((s, x) => s + x.z, 0) / T, Rb = Math.max(-TM.TIEFE_MAX, Math.min(TM.TIEFE_MAX, R)) * TM.TIEFE_GEWICHT;
+      w.quer = +L.toFixed(3); w.tiefe = +R.toFixed(3); w.tempo = +Math.hypot(L, Rb).toFixed(3); if (Math.abs(Rb) > Math.abs(L)) w.tempo_grund = 'auf die Kamera zu oder weg'; }
+    w.tempo_stufe = w.tempo === null ? null : w.tempo < TM.SCHRITT_MAX ? 'Schritt/Halt' : 'Trab/Galopp';
+    // Hand: Kamera dreht rechtsherum (Hintergrund wandert nach links) = rechte Hand (+1), Laufrichtung: Blick der Reiterin, Bewegung quer
+    const k = this.K.filter(x => x.t > t - HD.FENSTER_S); if (k.length >= 3) { const m = k.reduce((s, x) => s + x.v, 0) / k.length; w.kam = +m.toFixed(3); if (Math.abs(m) >= HD.SCHWENK_MIN) w.hand_kam = m < 0 ? 1 : -1; }
+    const b = this.B.filter(x => x.t > t - HD.FENSTER_S); if (b.length >= 3) { const a = b.filter(x => x.l).length / b.length; if (a >= HD.BLICK_ANTEIL) w.hand_blick = -1; else if (1 - a >= HD.BLICK_ANTEIL) w.hand_blick = 1; }
+    if (w.quer !== null && Math.abs(w.quer) >= HD.QUER_MIN) w.hand_quer = w.quer > 0 ? 1 : -1;
+    const st = [w.hand_kam, w.hand_blick, w.hand_quer].filter(x => x !== null);
+    let roh = null; if (st.length) roh = st.every(x => x === st[0]) ? st[0] : 0; // 0 = Widerspruch
+    w.hand_roh = roh;
+    if (roh === 0) { this.kand = null; this.kandN = 0; if (this.hand !== null) this.hand = null; w.hand_grund = 'Widerspruch'; }
+    else if (roh !== null) {
+      this.handT = t;
+      if (roh === this.hand) { this.kand = null; this.kandN = 0; }
+      else { if (roh === this.kand) this.kandN++; else { this.kand = roh; this.kandN = 1; } if (this.hand !== null) this.hand = null; if (this.kandN >= HD.BESTAETIGEN_S) { this.hand = roh; this.kand = null; this.kandN = 0; } }
+    } else if (this.hand !== null && t - this.handT > HD.HALTEN_S) { this.hand = null; w.hand_grund = 'keine Angabe'; }
+    w.hand = this.hand === 1 ? 'rechts' : this.hand === -1 ? 'links' : null; w.dreh_k = this.k === null ? null : +this.k.toFixed(2);
+    this.w = w; return w;
+  }
+}
+
 export class Coach {
   constructor(opt = {}) { this.opt = Object.assign({ gapAny: 8, gapCat: 20, gapPraise: 16, maxPerMin: 5, gapCatSlow: 40 }, opt); this.reset(); }
-  reset() { this.hist = []; this.sig = []; this.last = {}; this.lastAny = -99; this.lastPraise = -99; this.glatt = new GangGlaettung(); this.gaitRaw = null; this.prevGait = null; this.baseF = []; this.track = null; this.miss = 0; this.gait = null; this.gw = null; this.lastGaitCalc = -99; this.baseG = {}; this.walkSince = undefined; this.walkSaid = false; this.lastWalk = undefined; this._lastG = null; this._kopfBad = false; this._fc = {}; this.said = []; this.relBilder = []; this.gangGrund = null; this.mehrheit = new MehrheitGlaettung(); }
+  reset() { this.hist = []; this.sig = []; this.last = {}; this.lastAny = -99; this.lastPraise = -99; this.glatt = new GangGlaettung(); this.gaitRaw = null; this.prevGait = null; this.baseF = []; this.track = null; this.miss = 0; this.gait = null; this.gw = null; this.lastGaitCalc = -99; this.baseG = {}; this.walkSince = undefined; this.walkSaid = false; this.lastWalk = undefined; this._lastG = null; this._kopfBad = false; this._fc = {}; this.said = []; this.relBilder = []; this.gangGrund = null; this.mehrheit = new MehrheitGlaettung(); this.schwenk = new Schwenk(); this.bew = new Bewegung(); this.bw = null; this.lastBew = -99; }
 
-  // getPatch(box) -> {data:Float32Array(3*S*S), sc, ox, oy} ; box in Bildkoordinaten oder null = ganzes Bild
-  // run(name, data) -> Promise<{out0,out1}>
-  // v2.0.14: Pose jedes Bild im Ausschnitt, Pferdebox (seg) nur jedes VERFOLGUNG.SEG_JEDES-te Bild (dazwischen gehalten),
-  // Suche höchstens ein Modelllauf je Bild, verloren -> Ausschnitt größer, dann sofort ganzes Bild.
-  async step(t, frameW, frameH, getPatch, run) {
-    const r = { t }, V = VERFOLGUNG; this.nb = (this.nb || 0) + 1;
+  // v2.1: getPatch(box, w, h) -> {data: Float32Array RGB 0..1 (3*w*h), toF(x, y) -> Bildpunkt}; box in Bildpunkten oder null = ganzes Bild
+  // run(aufgabe, data, [1,3,h,w]) -> Promise<{ausgabename: {data, dims}}>, aufgabe = 'pferd' | 'reiterin' | 'kopf'
+  // extra.grau() -> {d: Uint8Array, w, h} kleines Graubild (Schwenk aus dem Hintergrund), extra.dreh = Drehrate um die Senkrechte (Grad/s) oder null
+  // Rahmen (pferd) jedes VERFOLGUNG.SEG_JEDES-te Bild, dazwischen mitgeführt; Reiterin jedes Bild, Ausschnitt aus ihren letzten guten Punkten; Kopf 1x je Sekunde.
+  async step(t, frameW, frameH, getPatch, run, extra = {}) {
+    const r = { t }, V = VERFOLGUNG, M = MODELLE; this.nb = (this.nb || 0) + 1; this.frameW = frameW;
+    // Schwenk aus dem Hintergrund (Pferd und Reiterin ausgespart)
+    if (extra.grau) { const g = extra.grau(); r.schwenk = this.schwenk.step(g, this.track ? sperrRahmen(this.track, frameW, frameH, g) : null); if (r.schwenk) { r.schwenk.dx *= frameW / g.w; r.schwenk.dy *= frameH / g.h; } }
+    if (extra.dreh !== undefined) r.dreh = extra.dreh;
+    const box = (P, b) => [...P.toF(b[0], b[1]), ...P.toF(b[2], b[3])];
+    const pferdLauf = async c => { const P = getPatch(c, M.pferd.S, M.pferd.S), o = await run('pferd', eingabe(M.pferd, P.data), [1, 3, M.pferd.S, M.pferd.S]), e = liesRahmen(M.pferd, o); return { P, h: e.pferd[0] ? { ...e.pferd[0], box: box(P, e.pferd[0].box) } : null, mensch: e.mensch.map(x => ({ ...x, box: box(P, x.box) })) }; };
     if (!this.track) {
       // Suche: zuerst ganzes Bild, dann überlappende Ausschnitte (kleines/fernes Pferd), je Bild nur ein Lauf
       const s = Math.min(frameW, frameH), L = Math.max(frameW, frameH), tiles = [null];
       for (let o = 0; o + s <= L + 1; o += s / 2) tiles.push(frameW >= frameH ? [o, 0, o + s, s] : [0, o, s, o + s]);
       const tb = tiles[(this._ti || 0) % tiles.length]; this._ti = ((this._ti || 0) + 1) % tiles.length; r.suche = true;
-      const P0 = getPatch(tb); const o = await run('seg', P0.data); const h = decodeHorse(o.out0, o.out1);
-      if (!h) { this.hist.push(r); return this.after(r); }
-      const off = tb || [0, 0]; this.track = h.box.map((v, i) => off[i % 2] + (v - (i % 2 ? P0.oy : P0.ox)) / P0.sc); this.miss = 0; this._ti = 0; this.lastSeg = -99;
+      const e = await pferdLauf(tb);
+      if (e.h) { this.track = e.h.box; this.miss = 0; this._ti = 0; this.lastSeg = -99; this.segBoxen = []; }
       this.hist.push(r); return this.after(r);
     }
     const tb = this.track, bw = tb[2] - tb[0], bh = tb[3] - tb[1], g = this.miss ? V.RAND_VERLOREN : 0;
     const crop = [Math.max(0, tb[0] - (V.RAND_X + g) * bw), Math.max(0, tb[1] - (V.RAND_OBEN + g) * bh), Math.min(frameW, tb[2] + (V.RAND_X + g) * bw), Math.min(frameH, tb[3] + (V.RAND_UNTEN + g) * bh)];
-    const P = getPatch(crop), segJetzt = this.miss > 0 || this.nb - (this.lastSeg ?? -99) >= V.SEG_JEDES;
-    const os = segJetzt ? await run('seg', P.data) : null, op = await run('pose', P.data);
-    const toF = (x, y) => [crop[0] + (x - P.ox) / P.sc, crop[1] + (y - P.oy) / P.sc];
-    let hb, h = null;
+    const segJetzt = this.miss > 0 || this.nb - (this.lastSeg ?? -99) >= V.SEG_JEDES;
+    let hb = tb, mensch = [];
     if (segJetzt) {
-      h = decodeHorse(os.out0, os.out1);
-      if (!h) { if (++this.miss >= V.MISS_SUCHE) { this.track = null; this._ti = 0; } this.hist.push(r); return this.after(r); }
-      hb = [...toF(h.box[0], h.box[1]), ...toF(h.box[2], h.box[3])]; this.track = hb; this.miss = 0; this.lastSeg = this.nb; r.hconf = h.conf; r.segFrisch = true;
-    } else { hb = tb; r.segFrisch = false; }
-    r.hb = hb;
-    const persons = decodePersons(op.out0).map(p => ({ ...p, box: [...toF(p.box[0], p.box[1]), ...toF(p.box[2], p.box[3])], kp: p.kp.map(q => toF(q[0], q[1])) }));
-    const rd = pickRider(persons, hb); r.rider = rd;
+      const e = await pferdLauf(crop);
+      if (!e.h) { if (++this.miss >= V.MISS_SUCHE) { this.track = null; this._ti = 0; } this.hist.push(r); return this.after(r); }
+      hb = e.h.box; this.track = hb; this.miss = 0; this.lastSeg = this.nb; r.hconf = e.h.conf; r.segFrisch = true; mensch = e.mensch;
+      this.segBoxen = [...(this.segBoxen || []), { t, b: hb }].slice(-2); this.frozen = hb;
+    } else r.segFrisch = false;
+    // Reiterin: Ausschnitt aus den Punkten des letzten guten Bildes, sonst Mensch-Rahmen aus dem Pferde-Modell, sonst aus dem Pferderahmen
+    const RI = REITERIN, lg = this.letzteReiterin && t - this.letzteReiterin.t <= RI.NACHFUEHREN_S ? this.letzteReiterin : null;
+    const pm = pickRider(mensch, hb); let qb, quelle;
+    // Punkte-Ausschnitt wandert mit dem Pferderahmen mit (Mitte des Rahmens seit dem guten Bild)
+    if (pm) { qb = pm.box; quelle = 'mensch'; }
+    else if (lg) { const b = lg.box, w = b[2] - b[0], h = b[3] - b[1], dx = (hb[0] + hb[2] - lg.hb[0] - lg.hb[2]) / 2, dy = (hb[1] + hb[3] - lg.hb[1] - lg.hb[3]) / 2; qb = [b[0] - RI.RAND[0] * w + dx, b[1] - RI.RAND[1] * h + dy, b[2] + RI.RAND[2] * w + dx, b[3] + RI.RAND[3] * h + dy]; quelle = 'punkte'; }
+    else { qb = ausPferd(hb); quelle = 'pferd'; }
+    const PR = getPatch(reiterinAusschnitt(M.reiterin, qb), M.reiterin.W, M.reiterin.H), op = await run('reiterin', PR.data, [1, 3, M.reiterin.H, M.reiterin.W]);
+    const pk = liesPunkte(M.reiterin, op); pk.kp = pk.kp.map(q => PR.toF(q[0], q[1])); pk.conf = pk.kc.reduce((a, b) => a + b, 0) / 17; pk.box = punkteRahmen(pk.kp, pk.kc);
+    // Rahmen mitführen (nicht eingefroren): Rumpf-Punkte der Reiterin seit dem letzten Bild, sonst Geschwindigkeit der letzten zwei Rahmen
+    if (!segJetzt && V.MITFUEHREN !== 'aus') {
+      let d = null; const vp = this.vorPunkte;
+      if (V.MITFUEHREN === 'punkte' && vp && pk.box) { const ks = [5, 6, 11, 12].filter(k => pk.kc[k] > 0.4 && vp.kc[k] > 0.4); if (ks.length >= 2) { const dx = ks.map(k => pk.kp[k][0] - vp.kp[k][0]), dy = ks.map(k => pk.kp[k][1] - vp.kp[k][1]); d = [median(dx), median(dy)]; r.mitgefuehrt = 'punkte'; } }
+      if (!d && this.segBoxen?.length === 2 && this.vorT !== undefined) { const [a, b] = this.segBoxen, dt = b.t - a.t; if (dt > 0 && dt < 0.6) { const f = (t - this.vorT) / dt; d = [((b.b[0] + b.b[2]) - (a.b[0] + a.b[2])) / 2 * f, ((b.b[1] + b.b[3]) - (a.b[1] + a.b[3])) / 2 * f]; r.mitgefuehrt = 'tempo'; } }
+      if (d) { const mx = V.MITFUEHREN_MAX * bw; d = d.map(v => Math.max(-mx, Math.min(mx, v))); hb = [tb[0] + d[0], tb[1] + d[1], tb[2] + d[0], tb[3] + d[1]]; this.track = hb; }
+    }
+    this.vorPunkte = pk.box ? pk : null; this.vorT = t;
+    r.hb = hb; r.hbFest = this.frozen || hb; r.reiterinQuelle = quelle;
+    const rd = pk.box && pickRider([pk], hb) ? pk : null;
     if (rd) {
-      const fl = facingLeft(rd);
-      if (fl !== null) {
-        Object.assign(r, riderMetrics(rd, fl));
-        const gm = h ? headGeom(h.mask, fl) : null;
-        if (gm) { r.ang = gm.ang; r.hy = gm.hy; r.ny = gm.ny; r.seg = [toF(...gm.pa), toF(...gm.pb)]; }
-      }
-      // Rhythmus-Signale der alten Regel (GANG_REL.AN = false)
-      const c = rd.kc, k = rd.kp, H = hb[3] - hb[1], W = hb[2] - hb[0];
-      if (c[11] > .4 || c[12] > .4) {
-        const hip = c[11] >= c[12] ? k[11] : k[12];
-        this.sig.push({ t, hip: (hb[3] - hip[1]) / H, head: c[0] > .4 ? (hb[3] - k[0][1]) / H : null, asp: W / H });
-      }
+      const pl = reiterinPlausibel(rd, hb); r.reiterinSicher = pl.ok; r.reiterinGrund = pl.grund; r.riderRoh = rd;
+      if (pl.ok) { r.rider = rd; this.letzteReiterin = { t, box: rd.box, hb }; }
+    } else { r.reiterinSicher = false; r.reiterinGrund = pk.box ? 'nicht auf dem Pferd' : 'keine Punkte'; }
+    const fl = r.rider ? facingLeft(r.rider) : null; r.blickLinks = fl;
+    if (r.rider && fl !== null) Object.assign(r, riderMetrics(r.rider, fl)); // Sitz-Werte nur, wenn die Reiterin sicher ist
+    // Kopfhaltung: Umriss 1x je Sekunde (Ausschnitt wie beim Pferderahmen)
+    if (fl !== null && t - (this.lastKopf ?? -99) >= M.kopf.ALLE_S) {
+      this.lastKopf = t; const PK = getPatch(crop, M.kopf.S, M.kopf.S), ok = await run('kopf', PK.data, [1, 3, M.kopf.S, M.kopf.S]), e = liesRahmen(M.kopf, ok); r.kopfLauf = true;
+      if (e.pferd[0]) { const gm = headGeom(maskeIns(M.kopf, ok, e.pferd[0]), fl), k = M.kopf.S / S; if (gm) { r.ang = gm.ang; r.hy = gm.hy; r.ny = gm.ny; r.seg = [PK.toF(gm.pa[0] * k, gm.pa[1] * k), PK.toF(gm.pb[0] * k, gm.pb[1] * k)]; } }
     }
     this.hist.push(r);
     return this.after(r);
@@ -356,10 +517,12 @@ export class Coach {
 
   after(r) {
     const t = r.t, o = this.opt;
-    this.hist = this.hist.filter(x => x.t > t - 3); this.sig = this.sig.filter(x => x.t > t - 4.5);
+    this.hist = this.hist.filter(x => x.t > t - 3.5); this.sig = this.sig.filter(x => x.t > t - 4.5);
     const win = this.hist.filter(x => x.t > t - 3);
     const med = k => { const v = win.filter(x => x[k] !== undefined).map(x => x[k]); return v.length >= 3 ? median(v) : null; };
-    const m = {}; for (const k of ['ang', 'gaze', 'lean', 'hand', 'heel', 'elbow', 'hy', 'ny']) m[k] = med(k);
+    // v2.1: Kopfhaltung nur 1x je Sekunde gerechnet: Werte der letzten 3,5 s, mindestens 2
+    const medKopf = k => { const v = this.hist.filter(x => x.t > t - 3.5 && x[k] !== undefined).map(x => x[k]); return v.length >= 2 ? median(v) : null; };
+    const m = {}; for (const k of ['gaze', 'lean', 'hand', 'heel', 'elbow']) m[k] = med(k); for (const k of ['ang', 'hy', 'ny']) m[k] = medKopf(k);
     const hw = win.filter(x => x.hand !== undefined), hv = hw.map(x => x.hand); m.wsd = hv.length >= 5 ? std(hv) : null;
     // schnelles Zupfen: Hand minus gleitender Mittelwert (ca. 1 s) -> langsames Führen zählt nicht
     m.wjit = null;
@@ -368,7 +531,7 @@ export class Coach {
     m.flick = m.wjit !== null && m.angsd !== null ? (m.wjit > 0.11 && m.angsd > 14 ? 1 : 0) : null;
     r.m = m;
     // v2.0.14: jedes ausgewertete Bild zählt (auch ohne Treffer), Fenster wird bei Verlust nicht zurückgesetzt
-    this.relBilder.push({ t, ...relWerte(r.hb, r.rider) }); // auch mit gehaltener Box (Messung v2.0.14: besser als Box-Signale nur aus frischen Bildern)
+    this.relBilder.push({ t, ...relWerte(r.hb, r.rider || (REITERIN.GANG_AUCH_UNSICHER && /unsicher$/.test(r.reiterinGrund || '') ? r.riderRoh : undefined)) }); // v2.1: für den Gang auch Punkte, denen nur Hüfte oder Schulter fehlt // auch mit gehaltener Box (Messung v2.0.14: besser als Box-Signale nur aus frischen Bildern)
     while (this.relBilder.length && this.relBilder[0].t <= t - GANG_REL.FENSTER_S - 1) this.relBilder.shift();
     // Gangart (jede Sekunde neu)
     if (GANG_REL.AN && t - this.lastGaitCalc >= 1) {
@@ -385,6 +548,10 @@ export class Coach {
       }
       this.gait = this.glatt.step(t, this.gaitRaw, this.gw);
     }
+    // v2.1: Tempo und Hand (jedes Bild sammeln, jede Sekunde auswerten)
+    this.bew.bild(r, this.frameW || 1);
+    if (t - this.lastBew >= 1) { this.lastBew = t; this.bw = this.bew.sekunde(t); r.bewNeu = true; }
+    r.bew = this.bw;
     r.gait = this.gait; r.gaitRaw = this.gaitRaw; r.gangGrund = this.gangGrund;
     // Ansage wählen
     let msg = null;
