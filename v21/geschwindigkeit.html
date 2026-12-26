@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Geschwindigkeitstest · v2.1 Test</title>
+<script>
+// Mehrkern-Rechnung wie in index.html (Service Worker coi-sw.js), Seite wird dafür beim ersten Öffnen einmal neu geladen
+(function () {
+  if (!('serviceWorker' in navigator)) return;
+  var t0 = Date.now(); if (/[?&]threads=0/.test(location.search)) return;
+  if (self.crossOriginIsolated) { try { sessionStorage.removeItem('rc21_coi'); } catch (e) { } return; }
+  navigator.serviceWorker.register('coi-sw.js').then(function (reg) {
+    var neu = function () { try { if (sessionStorage.getItem('rc21_coi') || Date.now() - t0 > 4000) return; sessionStorage.setItem('rc21_coi', '1'); } catch (e) { return; } location.reload(); };
+    if (reg.active) neu(); else { var w = reg.installing || reg.waiting; if (w) w.addEventListener('statechange', function () { if (w.state === 'activated') neu(); }); }
+  }).catch(function () { });
+})();
+</script>
+<style>
+:root{--ink:#f3efe6;--sand:#e9dcc3;--mute:#aaa59b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#111;color:var(--ink);font:16px/1.4 -apple-system,system-ui,Segoe UI,Roboto,sans-serif;padding:calc(env(safe-area-inset-top) + 12px) calc(env(safe-area-inset-right) + 16px) calc(env(safe-area-inset-bottom) + 12px) calc(env(safe-area-inset-left) + 16px)}
+main{max-width:900px;margin:auto}h1{font-size:22px;margin:0 0 6px}p{margin:0 0 10px}a{color:var(--sand)}
+[hidden]{display:none!important}
+#lauf{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:12px 20px;align-items:start}
+#bps{font-size:clamp(72px,24vw,170px);line-height:.95;font-weight:800;font-variant-numeric:tabular-nums}#minute{margin-top:18px}#bps small{font-size:.22em;font-weight:600;margin-left:.2em}
+#phase{font-size:24px;font-weight:800;color:var(--sand)}
+video{width:100%;max-height:34vh;object-fit:contain;background:#000;border-radius:8px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,th{padding:3px 8px;text-align:right;border-bottom:1px solid #333}td:first-child,th:first-child{text-align:left}th{color:var(--mute);font-weight:600}
+button,label.btn{display:inline-block;min-height:48px;padding:12px 18px;font:inherit;font-weight:700;border-radius:10px;border:1px solid #555;background:#222;color:var(--ink);margin:0 8px 8px 0;cursor:pointer}button.main{background:var(--sand);color:#111;border:0}
+#quer{background:#f2c33d;color:#111;border-radius:12px;padding:12px 18px;font-size:clamp(26px,7vw,46px);font-weight:800;line-height:1.1;text-align:center;margin-bottom:10px}
+.klein{font-size:14px;color:var(--mute)}
+</style>
+</head>
+<body>
+<main>
+  <div id="quer" role="alert" hidden></div>
+  <section id="vor">
+    <h1>Geschwindigkeitstest</h1>
+    <p id="ablauf"></p>
+    <p>Handy quer aufstellen, Stromsparmodus aus, Seite offen lassen. Es wird nichts aufgenommen und nichts verschickt.</p>
+    <p class="klein">Gerechnet wird immer die volle Last wie im Trab, auch ohne Pferd im Bild. Ansagen und Videoaufnahme laufen nicht mit; mit Aufnahme ist die App langsamer.</p>
+    <button id="start" class="main" disabled>Test starten</button>
+    <label class="btn" for="datei">Mit Video-Datei (PC)</label><input id="datei" type="file" accept="video/*" hidden>
+    <p id="status">Lade Modelle …</p><p><a href="index.html">Zurück</a></p>
+  </section>
+  <section id="lauf" hidden>
+    <div><div id="phase">–</div><div id="bps">–</div><div id="minute"></div></div>
+    <div><video id="vid" playsinline muted></video><table id="ms"></table><button id="stopp">Abbrechen</button></div>
+  </section>
+  <section id="ende" hidden>
+    <h1>Ergebnis</h1><p id="fazit"></p><table id="tab"></table><p></p>
+    <button id="teilen" class="main">Bericht teilen</button><button id="kopie">Bericht kopieren</button><button id="laden">Herunterladen</button><button id="nochmal">Neuer Test</button><p id="info" class="klein"></p>
+  </section>
+</main>
+<script type="module" src="geschwindigkeit.js?v=2.1.1"></script>
+</body>
+</html>
