@@ -128,6 +128,7 @@ export const MODELLE = {
   pferd: { datei: 'modelle/pferd_yolox_tiny_256.onnx', art: 'yolox', S: 256, MIN: 0.3 },
   reiterin: { datei: 'modelle/reiterin_rtmpose_t_aic.onnx', art: 'simcc', W: 192, H: 256, KC_FAKTOR: 2 }, // Sicherheit x2 = Skala der App (Schwelle 0,4), geprüft im Modellvergleich
   kopf: { datei: 'modelle/kopf_rtmdet_ins_tiny_320.onnx', art: 'rtmins', S: 320, MIN: 0.3, ALLE_S: 1 }, // Umriss für die Kopfhaltung, 1x je Sekunde
+  beine: { datei: 'modelle/beine_rtmdet_ins_tiny_256.onnx', art: 'rtmins', S: 256, MIN: 0.3 }, // Auftrag 2c: Umriss für den Beintakt, gleiche Gewichte wie kopf, kleinere Eingabe
 };
 // v2.1: Reiterin absichern
 export const REITERIN = {
@@ -138,6 +139,16 @@ export const REITERIN = {
   HUEFTE_X: 0.1,        // Hüfte innerhalb des Pferderahmens, Rand so viel Breite
   RUMPF_MIN: 0.12, RUMPF_MAX: 1.1, // Schulter über der Hüfte, Abstand in Pferdehöhen
   GANG_AUCH_UNSICHER: true, // Gang-Signale auch aus Punkten, denen nur Hüfte oder Schulter fehlt (falsch liegende Punkte nie)
+};
+
+// Auftrag 2c: Beine des Pferdes. Nur messen und mitschreiben, die Gangregel nutzt sie noch nicht.
+export const BEINE = {
+  AN: true,             // Schalter "Beine an/aus"
+  MODELL: 'beine',      // Eintrag in MODELLE für den Umriss
+  JEDES: 1,             // Umriss in jedem n-ten Bild. Nicht erhöhen: bei 8 B/s und jedem 2. Bild fiel der Trab von 71 auf 21 % (nur 4 Beinbilder je s)
+  TEMPO_AB: 1.4,        // Pferdehöhen je s: darunter (Schritt/Halt) nicht messen; ohne Tempo wird gemessen
+  FENSTER_S: 5, MIN_DA: 0.7, // Takt aus den letzten 5 s, mindestens 70 % davon mit Messung
+  KLAR: 0.4, GALOPP_UNTER: 2.0, // klare Spitze ab 40 %; unter 2,0 Hz = Galopp, sonst Trab
 };
 
 // ---------- Hilfen ----------
@@ -447,9 +458,53 @@ export class Bewegung {
   }
 }
 
+// ---------- Auftrag 2c: Beintakt aus der Spreizung der Beine ----------
+// Ausschnitt nur aus der Vergangenheit, Umriss im untersten Drittel des Pferdes, Breite vom 5. bis 95. Prozent der Beinpunkte (in Pferdehöhen)
+export class Beine {
+  constructor() { this.F = []; this.S = []; this.py = 0; this.dy = 0; this.n = 0; this.w = null; }
+  ausschnitt(t, r) { // jedes Bild aufrufen: führt Schwenk und Pferdehöhe mit -> [x0, y0, x1, y1, Pferdehöhe] oder null
+    if (r.schwenk) this.dy = r.schwenk.dy; this.py += r.schwenk ? r.schwenk.dy : this.dy;
+    if (r.segFrisch && r.hb) this.F.push({ t, h: r.hb[3] - r.hb[1], u: r.hb[3] - this.py });
+    while (this.F.length && this.F[0].t <= t - 2) this.F.shift();
+    if (!r.hb || this.F.length < 3) return null; const nah = this.F.filter(x => x.t > t - 0.7); if (!nah.length) return null;
+    const H = median(this.F.map(x => x.h)), u = median(nah.map(x => x.u)) + this.py, cx = (r.hb[0] + r.hb[2]) / 2;
+    return [cx - 1.1 * H, u - 1.15 * H, cx + 1.1 * H, u + 0.1 * H, H];
+  }
+  faellig(tempo) { if (!BEINE.AN || (tempo !== null && tempo !== undefined && tempo < BEINE.TEMPO_AB)) { this.n = 0; return false; } return this.n++ % BEINE.JEDES === 0; }
+  async messen(t, b, getPatch, run) {
+    const M = MODELLE[BEINE.MODELL], Q = getPatch(b.slice(0, 4), M.S, M.S), o = await run('beine', Q.data, [1, 3, M.S, M.S]), mi = M.S / 2, h = liesRahmen(M, o).pferd.find(x => x.box[0] < mi && x.box[2] > mi);
+    const x = h ? spreizung(maskeIns(M, o, h), Q, b, M.S) : null; this.S.push({ t, x }); return x;
+  }
+  sekunde(t) { // Takt der letzten 5 s
+    const B = BEINE; while (this.S.length && this.S[0].t <= t - B.FENSTER_S - 0.5) this.S.shift();
+    const n = this.S.filter(x => x.t > t - B.FENSTER_S), w = { hz: null, klar: null, stimme: null, n: n.length }; this.w = w;
+    const e = beinTakt(this.S.filter(x => x.x !== null), t, B.FENSTER_S, B.MIN_DA); if (e) { w.hz = +e.hz.toFixed(2); w.klar = +e.klar.toFixed(2); if (e.klar >= B.KLAR) w.stimme = e.hz < B.GALOPP_UNTER ? 'Galopp' : 'Trab'; } return w;
+  }
+}
+// Umriss (S x S Punkte) im Ausschnitt -> Spreizung der Beine; Raster 0,025 Pferdehöhen, 88 breit, unterste 13 Reihen
+export function spreizung(m, Q, b, MS) {
+  const f = S / MS, [ax, ay] = Q.toF(0, 0), sx = Q.toF(1, 1)[0] - ax, H = b[4], c = 0.025 * H, y0 = b[3] - 0.1 * H - 13 * c, X = x => Math.round((x - ax) / sx * f), Y = y => Math.round((y - ay) / sx * f), sp = new Int32Array(88); let n = 0;
+  for (let j = 0; j < 13; j++) { const u0 = Math.max(0, Y(y0 + j * c)), u1 = Math.min(S, Math.max(u0 + 1, Y(y0 + (j + 1) * c)));
+    for (let i = 0; i < 88; i++) { const x0 = Math.max(0, X(b[0] + i * c)), x1 = Math.min(S, Math.max(x0 + 1, X(b[0] + (i + 1) * c))); let q = 0, z = 0; for (let y = u0; y < u1; y++) for (let x = x0; x < x1; x++) { q += m[y * S + x]; z++; } if (z && 2 * q >= z) { sp[i]++; n++; } } }
+  if (!n) return null; let s = 0, a = -1, e = -1; for (let i = 0; i < 88; i++) { s += sp[i]; if (a < 0 && s >= 0.05 * n) a = i; if (e < 0 && s >= 0.95 * n) e = i; } return (e - a) * 0.025;
+}
+// Takt eines Signals [{t, x}] in den letzten F Sekunden: gleichmäßiges Raster, Trend 3. Grades ab, stärkste Spitze 0,7 bis 4,5 Hz, Klarheit = Anteil +-0,3 Hz
+export function beinTakt(p, t, F, minDa) {
+  if (p.length < 8) return null; const d = p.slice(1).map((x, i) => x.t - p[i].t), dt = median(d), fs = Math.min(15, 1 / dt), N = Math.round(F * fs), u = [], x = []; let j = 0;
+  for (let i = 0; i < N; i++) { const g = t - F + (i + 1) / fs; while (j < p.length - 2 && p[j + 1].t < g) j++; const a = p[j], b = p[j + 1]; let v = null; if (g >= a.t && g <= b.t && b.t - a.t <= 2.5 / fs) v = a.x + (b.x - a.x) * (g - a.t) / (b.t - a.t); else if (Math.abs(g - a.t) <= 0.5 / fs) v = a.x; else if (Math.abs(b.t - g) <= 0.5 / fs) v = b.x; if (v !== null) { u.push(i); x.push(v); } }
+  if (u.length < minDa * N) return null;
+  const y = new Float64Array(N); for (let i = 0, k = 0; i < N; i++) { while (k < u.length - 2 && u[k + 1] < i) k++; const a = u[k], b = u[k + 1]; y[i] = i <= a ? x[k] : i >= b ? x[k + 1] : x[k] + (x[k + 1] - x[k]) * (i - a) / (b - a); }
+  // Trend 3. Grades (kleinste Quadrate) abziehen
+  const T = i => 2 * i / (N - 1) - 1, A = Array.from({ length: 4 }, () => new Float64Array(5)); for (let i = 0; i < N; i++) { const q = T(i), P = [1, q, q * q, q * q * q]; for (let r = 0; r < 4; r++) { for (let c = 0; c < 4; c++) A[r][c] += P[r] * P[c]; A[r][4] += P[r] * y[i]; } }
+  for (let i = 0; i < 4; i++) for (let r = 0; r < 4; r++) if (r !== i) { const f = A[r][i] / A[i][i]; for (let c = i; c < 5; c++) A[r][c] -= f * A[i][c]; }
+  const k = A.map((r, i) => r[4] / r[i]), z = y.map((v, i) => { const q = T(i); return (v - k[0] - q * (k[1] + q * (k[2] + q * k[3]))) * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1))); });
+  const f1 = Math.min(4.5, fs / 2), L = []; let s = 0, best = 0; for (let f = 0.7; f <= f1 + 1e-9; f += 0.01) { let re = 0, im = 0; const w = 2 * Math.PI * f / fs; for (let i = 0; i < N; i++) { re += z[i] * Math.cos(w * i); im += z[i] * Math.sin(w * i); } const q = re * re + im * im; L.push([f, q]); s += q; if (q > L[best][1]) best = L.length - 1; }
+  if (!(s > 0)) return null; const hz = L[best][0]; return { hz, klar: L.reduce((a, [f, q]) => a + (Math.abs(f - hz) <= 0.3 ? q : 0), 0) / s };
+}
+
 export class Coach {
   constructor(opt = {}) { this.opt = Object.assign({ gapAny: 8, gapCat: 20, gapPraise: 16, maxPerMin: 5, gapCatSlow: 40 }, opt); this.reset(); }
-  reset() { this.hist = []; this.sig = []; this.last = {}; this.lastAny = -99; this.lastPraise = -99; this.glatt = new GangGlaettung(); this.gaitRaw = null; this.prevGait = null; this.baseF = []; this.track = null; this.miss = 0; this.gait = null; this.gw = null; this.lastGaitCalc = -99; this.baseG = {}; this.walkSince = undefined; this.walkSaid = false; this.lastWalk = undefined; this._lastG = null; this._kopfBad = false; this._fc = {}; this.said = []; this.relBilder = []; this.gangGrund = null; this.mehrheit = new MehrheitGlaettung(); this.schwenk = new Schwenk(); this.bew = new Bewegung(); this.bw = null; this.lastBew = -99; }
+  reset() { this.hist = []; this.sig = []; this.last = {}; this.lastAny = -99; this.lastPraise = -99; this.glatt = new GangGlaettung(); this.gaitRaw = null; this.prevGait = null; this.baseF = []; this.track = null; this.miss = 0; this.gait = null; this.gw = null; this.lastGaitCalc = -99; this.baseG = {}; this.walkSince = undefined; this.walkSaid = false; this.lastWalk = undefined; this._lastG = null; this._kopfBad = false; this._fc = {}; this.said = []; this.relBilder = []; this.gangGrund = null; this.mehrheit = new MehrheitGlaettung(); this.schwenk = new Schwenk(); this.bew = new Bewegung(); this.bw = null; this.lastBew = -99; this.beine = new Beine(); }
 
   // v2.1: getPatch(box, w, h) -> {data: Float32Array RGB 0..1 (3*w*h), toF(x, y) -> Bildpunkt}; box in Bildpunkten oder null = ganzes Bild
   // run(aufgabe, data, [1,3,h,w]) -> Promise<{ausgabename: {data, dims}}>, aufgabe = 'pferd' | 'reiterin' | 'kopf'
@@ -511,6 +566,8 @@ export class Coach {
       this.lastKopf = t; const PK = getPatch(crop, M.kopf.S, M.kopf.S), ok = await run('kopf', PK.data, [1, 3, M.kopf.S, M.kopf.S]), e = liesRahmen(M.kopf, ok); r.kopfLauf = true;
       if (e.pferd[0]) { const gm = headGeom(maskeIns(M.kopf, ok, e.pferd[0]), fl), k = M.kopf.S / S; if (gm) { r.ang = gm.ang; r.hy = gm.hy; r.ny = gm.ny; r.seg = [PK.toF(gm.pa[0] * k, gm.pa[1] * k), PK.toF(gm.pb[0] * k, gm.pb[1] * k)]; } }
     }
+    // Auftrag 2c: Beine (nur ab Tempo 1,4)
+    const bb = this.beine.ausschnitt(t, r); if (bb && this.beine.faellig(this.bw?.tempo)) { r.beine = await this.beine.messen(t, bb, getPatch, run); r.beinLauf = true; }
     this.hist.push(r);
     return this.after(r);
   }
@@ -550,8 +607,8 @@ export class Coach {
     }
     // v2.1: Tempo und Hand (jedes Bild sammeln, jede Sekunde auswerten)
     this.bew.bild(r, this.frameW || 1);
-    if (t - this.lastBew >= 1) { this.lastBew = t; this.bw = this.bew.sekunde(t); r.bewNeu = true; }
-    r.bew = this.bw;
+    if (t - this.lastBew >= 1) { this.lastBew = t; this.bw = this.bew.sekunde(t); r.bewNeu = true; if (BEINE.AN) this.beine.sekunde(t); }
+    r.bew = this.bw; r.bein = BEINE.AN ? this.beine.w : null;
     r.gait = this.gait; r.gaitRaw = this.gaitRaw; r.gangGrund = this.gangGrund;
     // Ansage wählen
     let msg = null;
