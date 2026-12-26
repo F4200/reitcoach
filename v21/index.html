@@ -110,7 +110,8 @@ input[type=file]{display:none}
 #ampel.gruen::before{background:#3ce07a}#ampel.gelb::before{background:#f2c33d}#ampel.rot::before{background:#e2453b}
 #bildhinweis{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);width:max-content;max-width:76%;padding:12px 22px;border-radius:12px;background:#b8322af2;text-align:center;z-index:2;pointer-events:none}
 #bh-t{font-size:clamp(26px,6vw,46px);line-height:1.1;font-weight:800}#bh-u{font-size:16px;font-weight:600}#bh-u:empty{display:none}
-#ampel[hidden],#bildhinweis[hidden]{display:none}
+#ampel[hidden],#bildhinweis[hidden],#quer[hidden]{display:none}
+#quer{position:absolute;left:50%;top:44%;transform:translateX(-50%);width:max-content;max-width:90%;padding:14px 24px;border-radius:12px;background:#f2c33d;color:#111;font-size:clamp(28px,7vw,52px);line-height:1.1;font-weight:800;text-align:center;z-index:3;pointer-events:none}
 /* v2.0.1: Querformat (Handy in der Zirkelmitte): Bild frei, Info oben links als eine Zeile, Ansage unten mittig, Tasten schmal rechts */
 html,body{height:100dvh}
 #stage{height:100dvh}
@@ -175,6 +176,7 @@ html,body{height:100dvh}
   <div id="hinweis" role="status" hidden></div>
   <div id="bildhinweis" role="status" hidden><div id="bh-t"></div><div id="bh-u"></div></div>
   <div id="ampel" hidden></div>
+  <div id="quer" role="alert" hidden></div>
   <div id="rec-an" hidden>● Aufnahme</div>
   <div id="lbar" hidden>
     <button id="pause" class="main">Pause</button>
@@ -226,6 +228,8 @@ html,body{height:100dvh}
     </div>
     <label class="schalter"><span>Messwerte mitschreiben</span><input type="checkbox" id="mw" role="switch"></label>
     <label class="schalter"><span>Video aufnehmen <small>(Video, Mikro, Ansagen zum Teilen)</small></span><input type="checkbox" id="rec" role="switch"></label>
+    <label class="schalter"><span>Beine messen <small>(nur mitgeschrieben)</small></span><input type="checkbox" id="beine" role="switch" checked></label>
+    <p style="font-size:14px;margin:4px 0"><a href="geschwindigkeit.html" style="color:inherit">Geschwindigkeitstest (10 min)</a></p>
     <label class="schalter"><span>Reiter-Kürzel <small>(kein Name)</small></span><input type="text" id="kz" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false"></label>
     </div>
   </div>
@@ -250,6 +254,6 @@ html,body{height:100dvh}
   </div>
 </div>
 
-<script type="module" src="app.js?v=2.0.14"></script>
+<script type="module" src="app.js?v=2.1.1"></script>
 </body>
 </html>
