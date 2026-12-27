@@ -30,6 +30,7 @@ table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}td,t
 button,label.btn{display:inline-block;min-height:48px;padding:12px 18px;font:inherit;font-weight:700;border-radius:10px;border:1px solid #555;background:#222;color:var(--ink);margin:0 8px 8px 0;cursor:pointer}button.main{background:var(--sand);color:#111;border:0}
 #quer{background:#f2c33d;color:#111;border-radius:12px;padding:12px 18px;font-size:clamp(26px,7vw,46px);font-weight:800;line-height:1.1;text-align:center;margin-bottom:10px}
 .breit{overflow-x:auto;margin-bottom:12px}#modell{display:block;width:100%;max-width:340px;min-height:48px;margin-top:4px;padding:10px 12px;font:inherit;color:var(--ink);background:#222;border:1px solid #555;border-radius:10px}
+fieldset{border:1px solid #444;border-radius:10px;margin:0 0 12px;padding:4px 14px}legend{color:var(--mute);font-size:14px}fieldset label{display:flex;align-items:center;gap:12px;min-height:44px}fieldset input{width:24px;height:24px;flex:none}
 .klein{font-size:14px;color:var(--mute)}
 </style>
 </head>
@@ -42,6 +43,11 @@ button,label.btn{display:inline-block;min-height:48px;padding:12px 18px;font:inh
     <p>Handy kühl, ohne Ladekabel, Stromsparmodus aus. Quer aufstellen, Seite offen lassen, Bildschirm nicht sperren.</p>
     <p class="klein">Gerechnet wird immer die volle Last wie im Trab, auch ohne Pferd im Bild. Video mit Ton und Messwerte laufen mit, weil sie Rechenzeit kosten. Die Aufnahme bleibt auf dem Handy und wird am Ende gelöscht. Es wird nichts verschickt.</p>
     <p><label for="modell">iPhone-Modell (Einstellungen, Allgemein, Info)</label><input id="modell" type="text" maxlength="40" autocomplete="off" placeholder="z. B. iPhone 13 Pro"></p>
+    <fieldset><legend>Schalter zum Eingrenzen (normal alle aus)</legend>
+      <label><input id="s-aus" type="checkbox"> Aufnahme aus</label>
+      <label><input id="s-takt" type="checkbox"> 5 s messen, 5 s Pause</label>
+      <label><input id="s-neu" type="checkbox"> Rechenteil alle 4 min neu starten</label>
+    </fieldset>
     <button id="start" class="main" disabled>Test starten</button>
     <label class="btn" for="datei">Mit Video-Datei (PC)</label><input id="datei" type="file" accept="video/*" hidden>
     <p id="status">Lade Modelle …</p><button id="alt" hidden>Letzten Bericht zeigen</button><p><a href="index.html">Zurück</a></p>
@@ -51,10 +57,10 @@ button,label.btn{display:inline-block;min-height:48px;padding:12px 18px;font:inh
     <div><video id="vid" playsinline muted></video><table id="ms"></table><p id="recinfo" class="klein"></p><button id="stopp">Abbrechen</button></div>
   </section>
   <section id="ende" hidden>
-    <h1>Ergebnis</h1><p id="fazit"></p><div class="breit"><table id="tab"></table></div>
+    <h1>Ergebnis</h1><p id="fazit"></p><p id="neu"></p><div class="breit"><table id="tab"></table></div>
     <button id="teilen" class="main">Bericht teilen</button><button id="kopie">Bericht kopieren</button><button id="laden">Herunterladen</button><button id="nochmal">Neuer Test</button><p id="info" class="klein"></p>
   </section>
 </main>
-<script type="module" src="geschwindigkeit2.js?v=2f1"></script>
+<script type="module" src="geschwindigkeit2.js?v=2f2"></script>
 </body>
 </html>
