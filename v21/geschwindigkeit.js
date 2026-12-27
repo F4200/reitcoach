@@ -1,15 +1,15 @@
 // Auftrag 2c Punkt 8: Geschwindigkeitstest. 5 min Beine an, 5 min Beine aus; Bilder je Sekunde, ms je Modell, Bericht je Minute.
 // Gleiche Modelle, gleicher Worker und gleiche Ausschnitte wie die App. Volle Last ohne Rücksicht auf das Bild: Pferd jedes 3. Bild, Reiterin jedes Bild, Kopf 1x je s, Beine wie in BEINE eingestellt.
-import { MODELLE, VERFOLGUNG, BEINE, SCHWENK, Schwenk, eingabe, liesRahmen, liesPunkte, maskeIns, spreizung, reiterinAusschnitt } from './core.js?v=2.1.1';
-import { Lage, LAGE_TEXT } from './lage.js?v=2.1.1';
-const $ = i => document.getElementById(i), Q = new URLSearchParams(location.search), vid = $('vid'), VERSION = 'v2.1.1-test', jetzt = () => performance.now();
+import { MODELLE, VERFOLGUNG, BEINE, SCHWENK, Schwenk, eingabe, liesRahmen, liesPunkte, maskeIns, spreizung, reiterinAusschnitt } from './core.js?v=2.1.2';
+import { Lage, LAGE_TEXT } from './lage.js?v=2.1.2';
+const $ = i => document.getElementById(i), Q = new URLSearchParams(location.search), vid = $('vid'), VERSION = 'v2.1.2-test', jetzt = () => performance.now();
 const MIN = Math.max(1, Math.min(30, +Q.get('min') || 5)), MINUTE = Q.get('kurz') === '1' ? 6000 : 60000; // ?min=5 Minuten je Phase; ?kurz=1: Minute = 6 s (nur zum Prüfen der Seite)
 const THREADS = Q.get('threads') === '0' || !self.crossOriginIsolated ? 1 : Math.min(4, navigator.hardwareConcurrency || 2);
 const PHASEN = [{ name: 'Beine an', beine: true }, { name: 'Beine aus', beine: false }], NAMEN = { pferd: 'Pferd', reiterin: 'Reiterin', kopf: 'Kopf', beine: 'Beine' };
 $('ablauf').textContent = MIN + ' min mit Beinmessung, danach ' + MIN + ' min ohne. Zusammen ' + 2 * MIN + ' min.'; $('quer').textContent = LAGE_TEXT;
 let w = null, nr = 0; const offen = new Map(), frage = (m, tr) => new Promise((res, rej) => { offen.set(++nr, { res, rej }); w.postMessage({ ...m, id: nr }, tr || []); });
 async function laden() {
-  w = new Worker(new URL('./erkennung-worker.js?v=2.1.1&t=' + THREADS, import.meta.url), { type: 'module' });
+  w = new Worker(new URL('./erkennung-worker.js?v=2.1.2&t=' + THREADS, import.meta.url), { type: 'module' });
   const alle = t => { for (const o of offen.values()) o.rej(new Error(t)); offen.clear(); }; w.onerror = e => alle(e.message || 'Worker-Fehler');
   w.onmessage = ({ data: m }) => { const o = offen.get(m.id); offen.delete(m.id); if (m.fehler) o?.rej(new Error(m.fehler)); else o?.res(m.out); };
   await frage({ lade: Object.fromEntries(Object.entries(MODELLE).map(([a, m]) => [a, new URL(m.datei, location.href).href])) });

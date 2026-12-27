@@ -111,9 +111,24 @@ export class MehrheitGlaettung {
   }
 }
 
+// ---------- v2.1.2: Gang aus Tempo, Beinen und Reiterin. Grenzen festgeschrieben am 27.12.2026 (Auftrag 2d), NICHT nachstellen ----------
+export const GANG2 = {
+  AN: true,                  // false = alte Regel (GANG_REL, v2.0.14)
+  SCHRITT_UNTER: 1.4,        // Pferdehöhen je s: darunter Schritt/Halt ...
+  TRAB_AB: 0.9,              // ... außer ab hier mit klarem Trabtakt der Beine
+  FENSTER_S: 5, MIN_DA: 0.7, KLAR: 0.4, // letzte 5 s, 70 % davon mit Messung, klar = 40 % der Bewegung im Bereich +-0,3 Hz um die Spitze
+  BEIN: [[2.0, 3.2, 'Trab'], [1.4, 1.8, 'Galopp'], [1.1, 1.35, 'Trab']], // Hz, sonst keine Stimme
+  REITERIN_GALOPP: [1.4, 1.8], // klar darin = Galopp, klar und sonst = Trab
+  HALTEN_S: 5,               // ohne Tempo gilt der letzte Gang so lange, danach unsicher
+  LUECKE_S: 1,               // K1: Lücken der Schwenkmessung bis 1 s zwischen den Nachbarwerten füllen
+  RAHMEN_MAX_S: 0.7, MIN_TEMPO_S: 2, // Abstand zweier frischer Rahmen höchstens, Messzeit im Fenster mindestens
+  MIN_BPS: 3, TAKT_MIN_BPS: 6, // darunter kein Schritt bzw. kein Takt (Beine und Reiterin): "schneller als Schritt" statt Trab/Galopp
+};
+
 // v2.0.14: Verfolgung und Bildrate
 export const VERFOLGUNG = {
   SEG_JEDES: 3,        // Pferdebox nur jedes n-te Bild neu (dazwischen gehalten), Pose jedes Bild. Messung im Bericht v2.0.14 (2 = genauer, langsamer)
+  SEG_MAX_S: 0.55,     // v2.1.2: bei wenigen Bildern je s spätestens nach dieser Zeit neu (sonst kein Tempo)
   MISS_SUCHE: 2,       // 1. Fehlbild: Ausschnitt größer; ab so vielen Fehlbildern hintereinander: ganzes Bild absuchen (v2.0.13: 4)
   RAND_X: 0.15, RAND_OBEN: 0.8, RAND_UNTEN: 0.08, // Ausschnitt um die Pferdebox (Anteil Boxbreite/-höhe)
   RAND_VERLOREN: 0.6,  // nach einem Fehlbild je Seite so viel größer (Schwenk)
@@ -141,15 +156,34 @@ export const REITERIN = {
   GANG_AUCH_UNSICHER: true, // Gang-Signale auch aus Punkten, denen nur Hüfte oder Schulter fehlt (falsch liegende Punkte nie)
 };
 
-// Auftrag 2c: Beine des Pferdes. Nur messen und mitschreiben, die Gangregel nutzt sie noch nicht.
+// Beine des Pferdes (Umriss): Takt für die Gangregel GANG2
 export const BEINE = {
   AN: true,             // Schalter "Beine an/aus"
   MODELL: 'beine',      // Eintrag in MODELLE für den Umriss
-  JEDES: 1,             // Umriss in jedem n-ten Bild. Nicht erhöhen: bei 8 B/s und jedem 2. Bild fiel der Trab von 71 auf 21 % (nur 4 Beinbilder je s)
-  TEMPO_AB: 1.4,        // Pferdehöhen je s: darunter (Schritt/Halt) nicht messen; ohne Tempo wird gemessen
+  JEDES: 1,             // Umriss in jedem n-ten Bild, mindestens 6 je s. Nicht erhöhen: bei 8 B/s und jedem 2. Bild fiel der Trab von 71 auf 21 % (nur 4 Beinbilder je s)
+  TEMPO_AB: 0.9,        // Pferdehöhen je s: darunter (Schritt/Halt) nicht messen; ohne Tempo wird gemessen
   FENSTER_S: 5, MIN_DA: 0.7, // Takt aus den letzten 5 s, mindestens 70 % davon mit Messung
-  KLAR: 0.4, GALOPP_UNTER: 2.0, // klare Spitze ab 40 %; unter 2,0 Hz = Galopp, sonst Trab
 };
+
+// ---------- v2.1.2: Stufen für jedes iPhone: allein die laufend gemessene Geschwindigkeit entscheidet, nie das Modell ----------
+export const STUFEN = {
+  MAX_BPS: 12,          // nie schneller, damit das Handy kühl bleibt
+  voll: { name: 'voll', KOPF: 1, SEG_PLUS: 0, BEINE: true },
+  sparsam: { name: 'sparsam', KOPF: 3, SEG_PLUS: 1, BEINE: true }, // Kopfhaltung nur alle 3 s, Pferderahmen jedes 4. Bild
+  minimal: { name: 'minimal', KOPF: 3, SEG_PLUS: 1, BEINE: false }, // ohne Beine
+  FOLGE: ['voll', 'sparsam', 'minimal'],
+  FENSTER_S: 10, RUNTER: { voll: 8, sparsam: 6 }, // Mittel über 10 s mit Beinen darunter: eine Stufe tiefer
+  RAUF: { sparsam: 9.5, minimal: 10 }, RAUF_NACH_S: 60, // darüber und so lange auf der Stufe: eine Stufe höher (nach Rückfall doppelt so lange warten)
+};
+export class Stufenwahl {
+  constructor(name = 'voll') { this.name = name; this.seit = 0; this.R = []; this.warte = STUFEN.RAUF_NACH_S; this.log = []; this.hoch = false; }
+  // 1x je s: Bilder je s dieser Sekunde, liefen die Beine mit? -> Stufe
+  sekunde(t, bps, beine) {
+    const S = STUFEN, n = this.name, mitBein = S[n].BEINE; if (bps > 0 && (!mitBein || beine)) this.R.push(bps); if (this.R.length > S.FENSTER_S) this.R.shift(); if (this.R.length < S.FENSTER_S) return S[n];
+    const m = this.R.reduce((a, b) => a + b, 0) / this.R.length, i = S.FOLGE.indexOf(n), geh = (k, d) => { if (d > 0 && this.hoch && t - this.seit < 120) this.warte = Math.min(960, this.warte * 2); this.hoch = d < 0; this.name = S.FOLGE[k]; this.seit = t; this.R = []; this.log.push({ s: Math.round(t), von: n, nach: this.name, bps: +m.toFixed(1) }); };
+    if (m < (S.RUNTER[n] ?? 0)) geh(i + 1, 1); else if (i > 0 && m >= S.RAUF[n] && t - this.seit >= this.warte) geh(i - 1, -1); return S[this.name];
+  }
+}
 
 // ---------- Hilfen ----------
 const sigmoid = x => 1 / (1 + Math.exp(-x));
@@ -475,10 +509,10 @@ export class Beine {
     const M = MODELLE[BEINE.MODELL], Q = getPatch(b.slice(0, 4), M.S, M.S), o = await run('beine', Q.data, [1, 3, M.S, M.S]), mi = M.S / 2, h = liesRahmen(M, o).pferd.find(x => x.box[0] < mi && x.box[2] > mi);
     const x = h ? spreizung(maskeIns(M, o, h), Q, b, M.S) : null; this.S.push({ t, x }); return x;
   }
-  sekunde(t) { // Takt der letzten 5 s
-    const B = BEINE; while (this.S.length && this.S[0].t <= t - B.FENSTER_S - 0.5) this.S.shift();
-    const n = this.S.filter(x => x.t > t - B.FENSTER_S), w = { hz: null, klar: null, stimme: null, n: n.length }; this.w = w;
-    const e = beinTakt(this.S.filter(x => x.x !== null), t, B.FENSTER_S, B.MIN_DA); if (e) { w.hz = +e.hz.toFixed(2); w.klar = +e.klar.toFixed(2); if (e.klar >= B.KLAR) w.stimme = e.hz < B.GALOPP_UNTER ? 'Galopp' : 'Trab'; } return w;
+  sekunde(t) { // Takt der letzten 5 s; unter 6 Beinbildern je s keine Stimme
+    const B = BEINE; while (this.S.length && this.S[0].t <= t - B.FENSTER_S - 5.5) this.S.shift(); // 5 s mehr für die Übergänge
+    const n = this.S.filter(x => x.t > t - B.FENSTER_S), k = n.length, bps = k > 1 ? Math.round(10 * (k - 1) / (n[k - 1].t - n[0].t)) / 10 : 0, w = { hz: null, klar: null, stimme: null, n: k, bps }; this.w = w;
+    const e = beinTakt(n.filter(x => x.x !== null), t, B.FENSTER_S, B.MIN_DA); if (e) { w.hz = +e.hz.toFixed(2); w.klar = +e.klar.toFixed(2); if (bps >= GANG2.TAKT_MIN_BPS && e.klar >= GANG2.KLAR) w.stimme = GANG2.BEIN.find(([a, b]) => e.hz >= a - 1e-9 && e.hz <= b + 1e-9)?.[2] ?? null; } return w;
   }
 }
 // Umriss (S x S Punkte) im Ausschnitt -> Spreizung der Beine; Raster 0,025 Pferdehöhen, 88 breit, unterste 13 Reihen
@@ -489,8 +523,10 @@ export function spreizung(m, Q, b, MS) {
   if (!n) return null; let s = 0, a = -1, e = -1; for (let i = 0; i < 88; i++) { s += sp[i]; if (a < 0 && s >= 0.05 * n) a = i; if (e < 0 && s >= 0.95 * n) e = i; } return (e - a) * 0.025;
 }
 // Takt eines Signals [{t, x}] in den letzten F Sekunden: gleichmäßiges Raster, Trend 3. Grades ab, stärkste Spitze 0,7 bis 4,5 Hz, Klarheit = Anteil +-0,3 Hz
-export function beinTakt(p, t, F, minDa) {
-  if (p.length < 8) return null; const d = p.slice(1).map((x, i) => x.t - p[i].t), dt = median(d), fs = Math.min(15, 1 / dt), N = Math.round(F * fs), u = [], x = []; let j = 0;
+export function beinTakt(p, t, F, minDa) { const L = taktSpek(p, t, F, minDa); return L && taktSpitze(L); }
+export function taktSpitze(L) { let s = 0, b = 0; L.forEach(([, q], i) => { s += q; if (q > L[b][1]) b = i; }); if (!(s > 0)) return null; const hz = L[b][0]; return { hz, klar: L.reduce((a, [f, q]) => a + (Math.abs(f - hz) <= 0.3 ? q : 0), 0) / s }; }
+export function taktSpek(p, t, F, minDa, fs = null) { // -> [[Hz, Leistung]]
+  if (p.length < 8) return null; fs ??= Math.min(15, 1 / median(p.slice(1).map((x, i) => x.t - p[i].t))); const N = Math.round(F * fs), u = [], x = []; let j = 0;
   for (let i = 0; i < N; i++) { const g = t - F + (i + 1) / fs; while (j < p.length - 2 && p[j + 1].t < g) j++; const a = p[j], b = p[j + 1]; let v = null; if (g >= a.t && g <= b.t && b.t - a.t <= 2.5 / fs) v = a.x + (b.x - a.x) * (g - a.t) / (b.t - a.t); else if (Math.abs(g - a.t) <= 0.5 / fs) v = a.x; else if (Math.abs(b.t - g) <= 0.5 / fs) v = b.x; if (v !== null) { u.push(i); x.push(v); } }
   if (u.length < minDa * N) return null;
   const y = new Float64Array(N); for (let i = 0, k = 0; i < N; i++) { while (k < u.length - 2 && u[k + 1] < i) k++; const a = u[k], b = u[k + 1]; y[i] = i <= a ? x[k] : i >= b ? x[k + 1] : x[k] + (x[k + 1] - x[k]) * (i - a) / (b - a); }
@@ -498,13 +534,85 @@ export function beinTakt(p, t, F, minDa) {
   const T = i => 2 * i / (N - 1) - 1, A = Array.from({ length: 4 }, () => new Float64Array(5)); for (let i = 0; i < N; i++) { const q = T(i), P = [1, q, q * q, q * q * q]; for (let r = 0; r < 4; r++) { for (let c = 0; c < 4; c++) A[r][c] += P[r] * P[c]; A[r][4] += P[r] * y[i]; } }
   for (let i = 0; i < 4; i++) for (let r = 0; r < 4; r++) if (r !== i) { const f = A[r][i] / A[i][i]; for (let c = i; c < 5; c++) A[r][c] -= f * A[i][c]; }
   const k = A.map((r, i) => r[4] / r[i]), z = y.map((v, i) => { const q = T(i); return (v - k[0] - q * (k[1] + q * (k[2] + q * k[3]))) * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (N - 1))); });
-  const f1 = Math.min(4.5, fs / 2), L = []; let s = 0, best = 0; for (let f = 0.7; f <= f1 + 1e-9; f += 0.01) { let re = 0, im = 0; const w = 2 * Math.PI * f / fs; for (let i = 0; i < N; i++) { re += z[i] * Math.cos(w * i); im += z[i] * Math.sin(w * i); } const q = re * re + im * im; L.push([f, q]); s += q; if (q > L[best][1]) best = L.length - 1; }
-  if (!(s > 0)) return null; const hz = L[best][0]; return { hz, klar: L.reduce((a, [f, q]) => a + (Math.abs(f - hz) <= 0.3 ? q : 0), 0) / s };
+  const f1 = Math.min(4.5, fs / 2), L = []; for (let f = 0.7; f <= f1 + 1e-9; f += 0.01) { let re = 0, im = 0; const w = 2 * Math.PI * f / fs; for (let i = 0; i < N; i++) { re += z[i] * Math.cos(w * i); im += z[i] * Math.sin(w * i); } L.push([f, re * re + im * im]); } return L.length ? L : null;
+}
+
+// ---------- v2.1.2: Gang nach GANG2 (nur Vergangenheit). bild() je Bild, sekunde() 1x je s ----------
+export class Gang2 {
+  constructor() { this.B = []; this.gang = null; this.gangT = null; this.w = null; }
+  bild(r, frameW) {
+    const p = r.rider || (/unsicher$/.test(r.reiterinGrund || '') ? r.riderRoh : null), y = p ? [[11, 12], [5, 6], [0, 1, 2, 3, 4]].map(ks => { let s = 0, c = 0; for (const k of ks) if (p.kc[k] > 0.3) { s += p.kp[k][1] * p.kc[k]; c += p.kc[k]; } return c ? s / c : null; }) : null;
+    this.W = frameW; this.B.push({ t: r.t, s: r.schwenk ? [r.schwenk.dx, r.schwenk.dy] : null, hb: r.segFrisch && r.hb ? r.hb : null, y });
+    while (this.B.length && this.B[0].t <= r.t - 13) this.B.shift(); // 5 s Fenster, Rest für Übergänge
+  }
+  // Kamerabewegung aufsummiert (Lücken bis 1 s gefüllt; am Ende der letzte Wert) und frische Rahmen im ruhenden Bild
+  spur(t, von) {
+    const G = GANG2, B = this.B.filter(b => b.t > von && b.t <= t + 1e-6), s = B.map(b => b.s); let l = -1;
+    for (let i = 0; i <= B.length; i++) { if (i < B.length && !s[i]) continue; if (l >= 0 && i - l > 1) { const e = i < B.length ? i : l; if (B[Math.min(i, B.length - 1)].t - B[l].t <= G.LUECKE_S + 1e-6) for (let j = l + 1; j < i; j++) { const f = e === l ? 0 : (B[j].t - B[l].t) / (B[e].t - B[l].t); s[j] = [0, 1].map(k => s[l][k] * (1 - f) + s[e][k] * f); } } l = i; }
+    let x = 0, y = 0; const R = []; B.forEach((b, i) => { if (i && s[i]) { x += s[i][0]; y += s[i][1]; } b.py = y; if (b.hb) R.push({ t: b.t, i, h: b.hb[3] - b.hb[1], cx: (b.hb[0] + b.hb[2]) / 2 - x, cy: (b.hb[1] + b.hb[3]) / 2 - y }); });
+    const H = R.map((r, i) => { const a = []; for (let j = i; j >= 0 && R[j].t > r.t - 2; j--) a.push(R[j].h); return median(a); }); R.forEach((r, i) => r.H = H[i]); return { B, R };
+  }
+  // Tempo aus den frischen Rahmen zwischen a und e: Wurzel(quer² + tiefe²) in Pferdehöhen je s
+  static tempo(R, a, e, W, minS) {
+    let q = 0, z = 0, T = 0; for (let i = 1; i < R.length; i++) { const u = R[i - 1], v = R[i], d = v.t - u.t; if (u.t < a - 0.05 || v.t > e + 1e-6 || d > GANG2.RAHMEN_MAX_S) continue; q += (v.cx - u.cx) / u.H; z += Math.log(v.h / u.h) * TEMPO_MESS.F * W / u.H; T += d; }
+    return T < minS ? null : { tempo: Math.hypot(q, z) / T, quer: Math.abs(q) / T, tiefe: z / T };
+  }
+  reiterin(B, R, t) { // Hüfte, Schulter, Kopf gegen die Mitte des Pferderahmens: mittleres Spektrum
+    const G = GANG2, F = B.filter(b => b.t > t - G.FENSTER_S), bps = F.length > 1 ? Math.round(10 * (F.length - 1) / (F[F.length - 1].t - F[0].t)) / 10 : 0, o = { hz: null, klar: null, stimme: null, bps }; if (F.length < 8 || R.length < 2) return o;
+    const fs = Math.min(15, bps), P = [[], [], []]; let j = 0;
+    for (const b of F) { if (!b.y) continue; while (j < R.length - 2 && R[j + 1].t < b.t) j++; const u = R[j], v = R[j + 1]; if (b.t < u.t - 1e-6 || b.t > v.t + 1e-6 || v.t - u.t > G.RAHMEN_MAX_S) continue; const f = (b.t - u.t) / (v.t - u.t), my = u.cy * (1 - f) + v.cy * f + b.py; b.y.forEach((y, k) => { if (y !== null) P[k].push({ t: b.t, x: (y - my) / u.H }); }); }
+    const L = P.map(p => taktSpek(p, t, G.FENSTER_S, G.MIN_DA, fs)).filter(Boolean); if (!L.length) return o;
+    const S = L.map(l => l.reduce((s, x) => s + x[1], 0) || 1), e = taktSpitze(L[0].map(([f], i) => [f, L.reduce((s, l, k) => s + l[i][1] / S[k], 0) / L.length])); if (!e) return o;
+    o.hz = +e.hz.toFixed(2); o.klar = +e.klar.toFixed(2); if (bps >= G.TAKT_MIN_BPS && e.klar >= G.KLAR) o.stimme = e.hz >= G.REITERIN_GALOPP[0] - 1e-9 && e.hz <= G.REITERIN_GALOPP[1] + 1e-9 ? 'Galopp' : 'Trab'; return o;
+  }
+  sekunde(t, bein) {
+    const G = GANG2, { B, R } = this.spur(t, t - G.FENSTER_S - 2.5), T = Gang2.tempo(R, t - G.FENSTER_S, t, this.W, G.MIN_TEMPO_S), r = this.reiterin(B, R, t);
+    const w = { tempo: T && +T.tempo.toFixed(3), quer: T && +T.quer.toFixed(3), tiefe: T && +T.tiefe.toFixed(3), rhz: r.hz, rklar: r.klar, bhz: bein?.hz ?? null, bklar: bein?.klar ?? null, bps: r.bps, warum: null, schneller: false }; this.w = w;
+    let g = null; const bs = bein?.stimme ?? null, v = w.tempo;
+    if (v === null || r.bps < G.MIN_BPS) { g = this.gang && this.gangT !== null && t - this.gangT <= G.HALTEN_S + 0.5 ? this.gang : null; w.warum = g ? 'gehalten' : r.bps < G.MIN_BPS ? 'Bildrate zu niedrig' : 'kein Tempo'; this.gang = g; return w; }
+    if (v < G.SCHRITT_UNTER) { const tr = v >= G.TRAB_AB && bs === 'Trab' && bein.hz >= G.BEIN[0][0] - 1e-9; g = tr ? 'Trab' : 'Schritt'; w.warum = tr ? 'Beine, langsam' : 'Tempo'; }
+    else if (bs) { g = bs; w.warum = 'Beine'; }
+    else if (r.stimme) { g = r.stimme; w.warum = 'Reiterin'; }
+    else if (r.bps >= G.TAKT_MIN_BPS) { g = this.gang === 'Trab' || this.gang === 'Galopp' ? this.gang : 'Trab'; w.warum = 'letzter Gang'; }
+    else { w.schneller = true; w.warum = 'schneller als Schritt'; }
+    this.gang = g; this.gangT = g ? t : null; return w;
+  }
+}
+
+// ---------- v2.1.2: Übergänge, nur mitgeschrieben (keine Note, keine Ansage) ----------
+export const UEBERGANG = { FENSTER_S: 1, STABIL_S: 1, TAKT_S: 2, TAKT_GRENZE: 2.0, FERTIG_S: 5.5, SCHRITT: 0.1 };
+export class Uebergaenge {
+  constructor() { this.tau = null; this.schnell = null; this.lauf = 0; this.laufT = 0; this.gang = null; this.offen = []; this.M = []; this.G = []; this.ansageT = null; this.V = []; }
+  bild(r) { if (r.hy !== undefined || r.lean !== undefined) this.M.push({ t: r.t, hy: r.hy, lean: r.lean }); while (this.M.length && this.M[0].t < r.t - 14) this.M.shift(); }
+  neu(art, t, w) { this.offen.push({ art, t, ansage: this.ansageT !== null && t >= this.ansageT ? +(t - this.ansageT).toFixed(1) : null, ...w }); }
+  sekunde(t, gang2, beine) { // -> fertige Übergänge
+    const U = UEBERGANG, { R } = gang2.spur(t, t - 13), W = gang2.W; this.G.push({ t, g: gang2.gang }); if (this.G.length > 14) this.G.shift();
+    // zurückgelegter Weg, Tempo im 1-s-Fenster um tau
+    const P = []; let x = 0, z = 0; R.forEach((v, i) => { const u = R[i - 1], ok = u && v.t - u.t <= GANG2.RAHMEN_MAX_S; if (ok) { x += (v.cx - u.cx) / u.H; z += Math.log(v.h / u.h) * TEMPO_MESS.F * W / u.H; } P.push({ t: v.t, x, z, ok }); });
+    const ort = q => { let i = P.findIndex(p => p.t >= q); if (i < 0) return null; if (i === 0) return Math.abs(P[0].t - q) < 0.05 ? P[0] : null; if (!P[i].ok) return null; const a = P[i - 1], b = P[i], f = (q - a.t) / (b.t - a.t); return { x: a.x + (b.x - a.x) * f, z: a.z + (b.z - a.z) * f }; };
+    const v = q => { const a = ort(q - U.FENSTER_S / 2), b = ort(q + U.FENSTER_S / 2); return a && b ? Math.hypot(b.x - a.x, b.z - a.z) / U.FENSTER_S : null; };
+    const ende = (P.length ? P[P.length - 1].t : t) - U.FENSTER_S / 2; if (this.tau === null || this.tau < t - 12) this.tau = Math.max(0, t - 6);
+    for (; this.tau <= ende; this.tau += U.SCHRITT) { const w = v(this.tau); this.V.push({ t: this.tau, v: w }); if (w === null) { this.lauf = 0; continue; } const s = w >= GANG2.SCHRITT_UNTER; if (s === this.schnell) { this.lauf = 0; continue; } if (!this.lauf) this.laufT = this.tau; if (++this.lauf * U.SCHRITT < U.STABIL_S) continue; if (this.schnell !== null) this.neu(s ? 'Antraben' : 'zum Schritt', this.laufT, { soll: s ? ['Trab', 'Galopp'] : ['Schritt'] }); this.schnell = s; this.lauf = 0; }
+    while (this.V.length && this.V[0].t < t - 14) this.V.shift();
+    // Wechsel Trab/Galopp: Zeitpunkt = erste Änderung des Beintakts (2-s-Fenster)
+    const g = gang2.gang; if (g && this.gang && g !== this.gang && (g === 'Galopp' || (g === 'Trab' && this.gang === 'Galopp'))) {
+      const S = beine.S.filter(q => q.x !== null), k = []; for (let q = t - 1; q >= t - 8; q -= 0.2) { const e = beinTakt(S.filter(y => y.t > q - 1.3 && y.t < q + 1.3), q + U.TAKT_S / 2, U.TAKT_S, 0.7); k.push([q, e ? (e.hz < U.TAKT_GRENZE ? 'Galopp' : 'Trab') : null]); }
+      let i = k.findIndex(y => y[1] === g), l = i; if (i >= 0) { for (; i < k.length && k[i][1] !== (g === 'Galopp' ? 'Trab' : 'Galopp'); i++) if (k[i][1] === g) l = i; } this.neu(g === 'Galopp' ? 'Angaloppieren' : 'Galopp zu Trab', l >= 0 ? k[l][0] : t - 2.5, { soll: [g], takt: l >= 0 });
+    }
+    if (g) this.gang = g;
+    const fertig = this.offen.filter(o => t - o.t >= U.FERTIG_S); this.offen = this.offen.filter(o => t - o.t < U.FERTIG_S); return fertig.map(o => this.bericht(o, t, beine));
+  }
+  bericht(o, t, beine) {
+    const med = (a, b, k) => { const x = (k === 'v' ? this.V : this.M).filter(q => q.t >= o.t + a && q.t <= o.t + b && q[k] !== undefined && q[k] !== null).map(q => q[k]); return x.length ? +median(x).toFixed(2) : null; }, da = med(-3, -0.7, 'v'), nach = med(1.5, 5, 'v');
+    let dauer = null; if (da !== null && nach !== null && Math.abs(nach - da) >= 0.2) { const z = da + 0.9 * (nach - da), q = this.V.find(y => y.t >= o.t - 1 && y.v !== null && (nach > da ? y.v >= z : y.v <= z)); if (q) dauer = +Math.max(0, q.t - (o.t - 0.5)).toFixed(1); }
+    const G = this.G.filter(q => q.t > o.t + 1.5), ja = G.filter(q => o.soll.includes(q.g)).length, e = beinTakt(beine.S.filter(q => q.x !== null && q.t > o.t && q.t <= o.t + 3.6), o.t + 3.5, 3, 0.7);
+    return { art: o.art, s: +o.t.toFixed(1), sicher: G.length > 0 && ja >= 0.6 * G.length && o.takt !== false, tempo_davor: da, tempo_danach: nach, dauer_s: dauer, takt_gleichmass: e ? +e.klar.toFixed(2) : null, kopfhoehe_davor: med(-3.5, 0, 'hy'), kopfhoehe_danach: med(0.5, 5, 'hy'), oberkoerper_davor: med(-3, 0, 'lean'), oberkoerper_danach: med(0.5, 4, 'lean'), s_seit_ansage: o.ansage };
+  }
 }
 
 export class Coach {
   constructor(opt = {}) { this.opt = Object.assign({ gapAny: 8, gapCat: 20, gapPraise: 16, maxPerMin: 5, gapCatSlow: 40 }, opt); this.reset(); }
-  reset() { this.hist = []; this.sig = []; this.last = {}; this.lastAny = -99; this.lastPraise = -99; this.glatt = new GangGlaettung(); this.gaitRaw = null; this.prevGait = null; this.baseF = []; this.track = null; this.miss = 0; this.gait = null; this.gw = null; this.lastGaitCalc = -99; this.baseG = {}; this.walkSince = undefined; this.walkSaid = false; this.lastWalk = undefined; this._lastG = null; this._kopfBad = false; this._fc = {}; this.said = []; this.relBilder = []; this.gangGrund = null; this.mehrheit = new MehrheitGlaettung(); this.schwenk = new Schwenk(); this.bew = new Bewegung(); this.bw = null; this.lastBew = -99; this.beine = new Beine(); }
+  reset() { this.hist = []; this.sig = []; this.last = {}; this.lastAny = -99; this.lastPraise = -99; this.glatt = new GangGlaettung(); this.gaitRaw = null; this.prevGait = null; this.baseF = []; this.track = null; this.miss = 0; this.gait = null; this.gw = null; this.lastGaitCalc = -99; this.baseG = {}; this.walkSince = undefined; this.walkSaid = false; this.lastWalk = undefined; this._lastG = null; this._kopfBad = false; this._fc = {}; this.said = []; this.relBilder = []; this.gangGrund = null; this.mehrheit = new MehrheitGlaettung(); this.schwenk = new Schwenk(); this.bew = new Bewegung(); this.bw = null; this.lastBew = -99; this.beine = new Beine(); this.gang2 = new Gang2(); this.g2 = null; this.gangAlt = null; this.gangSeit = 0; this.stufe = STUFEN.voll; this.ueb = new Uebergaenge(); }
 
   // v2.1: getPatch(box, w, h) -> {data: Float32Array RGB 0..1 (3*w*h), toF(x, y) -> Bildpunkt}; box in Bildpunkten oder null = ganzes Bild
   // run(aufgabe, data, [1,3,h,w]) -> Promise<{ausgabename: {data, dims}}>, aufgabe = 'pferd' | 'reiterin' | 'kopf'
@@ -528,12 +636,12 @@ export class Coach {
     }
     const tb = this.track, bw = tb[2] - tb[0], bh = tb[3] - tb[1], g = this.miss ? V.RAND_VERLOREN : 0;
     const crop = [Math.max(0, tb[0] - (V.RAND_X + g) * bw), Math.max(0, tb[1] - (V.RAND_OBEN + g) * bh), Math.min(frameW, tb[2] + (V.RAND_X + g) * bw), Math.min(frameH, tb[3] + (V.RAND_UNTEN + g) * bh)];
-    const segJetzt = this.miss > 0 || this.nb - (this.lastSeg ?? -99) >= V.SEG_JEDES;
+    const segJetzt = this.miss > 0 || this.nb - (this.lastSeg ?? -99) >= V.SEG_JEDES + this.stufe.SEG_PLUS || t - (this.lastSegT ?? -99) >= V.SEG_MAX_S;
     let hb = tb, mensch = [];
     if (segJetzt) {
       const e = await pferdLauf(crop);
       if (!e.h) { if (++this.miss >= V.MISS_SUCHE) { this.track = null; this._ti = 0; } this.hist.push(r); return this.after(r); }
-      hb = e.h.box; this.track = hb; this.miss = 0; this.lastSeg = this.nb; r.hconf = e.h.conf; r.segFrisch = true; mensch = e.mensch;
+      hb = e.h.box; this.track = hb; this.miss = 0; this.lastSeg = this.nb; this.lastSegT = t; r.hconf = e.h.conf; r.segFrisch = true; mensch = e.mensch;
       this.segBoxen = [...(this.segBoxen || []), { t, b: hb }].slice(-2); this.frozen = hb;
     } else r.segFrisch = false;
     // Reiterin: Ausschnitt aus den Punkten des letzten guten Bildes, sonst Mensch-Rahmen aus dem Pferde-Modell, sonst aus dem Pferderahmen
@@ -562,15 +670,18 @@ export class Coach {
     const fl = r.rider ? facingLeft(r.rider) : null; r.blickLinks = fl;
     if (r.rider && fl !== null) Object.assign(r, riderMetrics(r.rider, fl)); // Sitz-Werte nur, wenn die Reiterin sicher ist
     // Kopfhaltung: Umriss 1x je Sekunde (Ausschnitt wie beim Pferderahmen)
-    if (fl !== null && t - (this.lastKopf ?? -99) >= M.kopf.ALLE_S) {
+    if (fl !== null && t - (this.lastKopf ?? -99) >= M.kopf.ALLE_S * this.stufe.KOPF) {
       this.lastKopf = t; const PK = getPatch(crop, M.kopf.S, M.kopf.S), ok = await run('kopf', PK.data, [1, 3, M.kopf.S, M.kopf.S]), e = liesRahmen(M.kopf, ok); r.kopfLauf = true;
       if (e.pferd[0]) { const gm = headGeom(maskeIns(M.kopf, ok, e.pferd[0]), fl), k = M.kopf.S / S; if (gm) { r.ang = gm.ang; r.hy = gm.hy; r.ny = gm.ny; r.seg = [PK.toF(gm.pa[0] * k, gm.pa[1] * k), PK.toF(gm.pb[0] * k, gm.pb[1] * k)]; } }
     }
-    // Auftrag 2c: Beine (nur ab Tempo 1,4)
-    const bb = this.beine.ausschnitt(t, r); if (bb && this.beine.faellig(this.bw?.tempo)) { r.beine = await this.beine.messen(t, bb, getPatch, run); r.beinLauf = true; }
+    // Beine (nur ab Tempo 0,9)
+    const bb = this.beine.ausschnitt(t, r); if (bb && this.beinFaellig()) { r.beine = await this.beine.messen(t, bb, getPatch, run); r.beinLauf = true; }
     this.hist.push(r);
     return this.after(r);
   }
+
+  // Beine messen, wenn das schnelle (3 s) oder das ruhige Tempo (5 s) ab 0,9 liegt oder fehlt
+  beinFaellig() { const a = this.bw?.tempo ?? null, b = this.g2?.tempo ?? null; return this.stufe.BEINE && this.beine.faellig(a === null || b === null ? null : Math.max(a, b)); }
 
   after(r) {
     const t = r.t, o = this.opt;
@@ -594,7 +705,7 @@ export class Coach {
     if (GANG_REL.AN && t - this.lastGaitCalc >= 1) {
       this.lastGaitCalc = t; const e = gangRelativ(this.relBilder, t);
       this.gw = e.w; this.gaitRaw = e.gang; this.gangGrund = e.grund;
-      this.gait = this.mehrheit.step(t, this.gaitRaw);
+      this.gait = this.mehrheit.step(t, this.gaitRaw); this.gangAlt = this.gait;
     } else if (!GANG_REL.AN && t - this.lastGaitCalc >= 1) {
       this.lastGaitCalc = t; this.gw = null; this.gaitRaw = null; const s = this.sig;
       if (s.length >= 10 && s[s.length - 1].t - s[0].t > 3.2 && s.length / (s[s.length - 1].t - s[0].t) >= 2.5) {
@@ -606,9 +717,11 @@ export class Coach {
       this.gait = this.glatt.step(t, this.gaitRaw, this.gw);
     }
     // v2.1: Tempo und Hand (jedes Bild sammeln, jede Sekunde auswerten)
-    this.bew.bild(r, this.frameW || 1);
-    if (t - this.lastBew >= 1) { this.lastBew = t; this.bw = this.bew.sekunde(t); r.bewNeu = true; if (BEINE.AN) this.beine.sekunde(t); }
-    r.bew = this.bw; r.bein = BEINE.AN ? this.beine.w : null;
+    this.bew.bild(r, this.frameW || 1); this.gang2.bild(r, this.frameW || 1); this.ueb.bild(r);
+    if (t - this.lastBew >= 1) { this.lastBew = t; this.bw = this.bew.sekunde(t); r.bewNeu = true; if (BEINE.AN) this.beine.sekunde(t);
+      if (GANG2.AN) { const vor = this.gang2.gang; this.g2 = this.gang2.sekunde(t, BEINE.AN ? this.beine.w : null); if (this.gang2.gang !== vor) this.gangSeit = t; const u = this.ueb.sekunde(t, this.gang2, this.beine); if (u.length) r.uebergaenge = u; } }
+    if (GANG2.AN) { this.gait = this.gaitRaw = this.gang2.gang; this.gangGrund = this.g2?.warum ?? null; }
+    r.bew = this.bw; r.bein = BEINE.AN ? this.beine.w : null; r.g2 = GANG2.AN ? this.g2 : null; r.gangAlt = this.gangAlt; r.schneller = !!r.g2?.schneller;
     r.gait = this.gait; r.gaitRaw = this.gaitRaw; r.gangGrund = this.gangGrund;
     // Ansage wählen
     let msg = null;
@@ -621,7 +734,7 @@ export class Coach {
     const capped = this.said.length >= (F ? (o.freiMaxPerMin ?? 5) : (o.maxPerMin ?? 5));
     const stable = this.gait; // schon geglättet: nur bestätigte Wechsel werden angesagt
     // Unterrichtsmodus (o.lesson): nur Korrekturen aus o.cats, nur wenn o.gate() es erlaubt; Gang wird weiter erkannt, aber nicht angesagt
-    if (stable && stable === this.gaitRaw && stable !== this.prevGait && t - this.lastAny > 3 && t - (this.last.gait ?? -99) > 10) { this.last.gait = t; const first = this.prevGait === null; this.prevGait = stable; if (!first && !L) { const prev = this._lastG; msg = [prev && RANK[stable] < RANK[prev] && stable !== 'Halt' ? pick(DOWN_SAY) : pick(GAIT_SAY[stable]), 'info']; } this._lastG = stable; if (stable === 'Schritt' || stable === 'Halt') { this.walkSince = t; this.walkSaid = false; this.lastWalk = t; } }
+    if (stable && stable === this.gaitRaw && (!GANG2.AN || t - this.gangSeit >= 3) && stable !== this.prevGait && t - this.lastAny > 3 && t - (this.last.gait ?? -99) > 10) { this.last.gait = t; const first = this.prevGait === null; this.prevGait = stable; if (!first && !L) { const prev = this._lastG; msg = [prev && RANK[stable] < RANK[prev] && stable !== 'Halt' ? pick(DOWN_SAY) : pick(GAIT_SAY[stable]), 'info']; } this._lastG = stable; if (stable === 'Schritt' || stable === 'Halt') { this.walkSince = t; this.walkSaid = false; this.lastWalk = t; } }
     if (!msg && !L && this.gw && TEMPO[this.gait] && this.gaitRaw === this.gait && t - this.lastGaitCalc < 0.01) {
       const g = this.gait, f = this.gw.asp_f ?? this.gw.f; this.baseG = this.baseG || {}; const B = (this.baseG[g] = (this.baseG[g] || []).concat([f]).slice(-40)); const bf = median(B);
       if (B.length > 15 && !capped && t - (this.last.tempo ?? -99) > o.gapCat && t - this.lastAny > o.gapAny) {
@@ -749,12 +862,21 @@ export class Lektion {
     this.plan = plan; this.dur = dur;
     this.lead = o.lead ?? 0.3; this.gap = o.gap ?? 3; this.firstAfter = o.firstAfter ?? 8;
     this.lock = R.sperre_nach_phasenansage_s ?? 6; this.maxMin = R.max_pro_min ?? 8; this.freiMax = R.frei_max_pro_min ?? 5; this.corrMax = R.korrekturen_pro_min_max ?? 3;
-    this.fixed = [...plan.feste_ansagen].sort((a, b) => a.t_s - b.t_s); this.fi = 0;
-    this.segs = [...plan.segmente].sort((a, b) => a.start_s - b.start_s);
+    this.fixed = plan.feste_ansagen.map(a => ({ ...a })).sort((a, b) => a.t_s - b.t_s); this.fi = 0; // Kopien: "Lektion reagiert" verschiebt Zeiten, der Plan bleibt unverändert
+    this.segs = plan.segmente.map(a => ({ ...a })).sort((a, b) => a.start_s - b.start_s);
+    for (const s of this.segs) { s.laenge = s.ende_s - s.start_s; s.fest = this.fixed.filter(f => f.t_s >= s.start_s && f.t_s < s.ende_s).map(f => ({ id: f.id, ab: f.t_s - s.start_s })); }
     this.end = plan.dauer_s ?? this.segs[this.segs.length - 1].ende_s;
     this.log = []; this.pausen = []; this.busyUntil = -99; this.lastFixedEnd = -99;
     this.seg = null; this.next = Infinity; this.slot = 0; this.ptr = {};
     this.darf = o.darf || null; this.gesperrt = { hilfe: 0, lob: 0 }; this._gz = null; // darf(art) -> false: Hilfe wartet auf das Paar, Lob fällt aus
+  }
+  // "Lektion reagiert": ab t alles um dt nach hinten schieben (laufender Abschnitt wird länger)
+  dehnen(t, dt) { const c = this.segAt(t); for (const s of this.segs) { if (s === c) s.ende_s += dt; else if (s.start_s > t) { s.start_s += dt; s.ende_s += dt; } } for (let i = this.fi; i < this.fixed.length; i++) this.fixed[i].t_s += dt; this.end += dt; if (isFinite(this.next)) this.next += dt; }
+  // laufenden Abschnitt ab t von vorn (nach einer Pause); "frei" läuft einfach weiter. -> Verlängerung in s
+  vonVorn(t) {
+    const s = this.segAt(t); if (!s || s.typ === 'frei') return 0; const dt = t + s.laenge - s.ende_s, spaeter = this.fixed.slice(this.fi).filter(f => f.t_s >= s.ende_s).map(f => ({ ...f, t_s: f.t_s + dt }));
+    for (const x of this.segs) if (x.start_s >= s.ende_s) { x.start_s += dt; x.ende_s += dt; } s.start_s = t; s.ende_s += dt; this.end += dt;
+    this.fixed = [...this.fixed.slice(0, this.fi), ...s.fest.map(f => ({ id: f.id, t_s: t + this.lead + f.ab })), ...spaeter]; this.seg = null; return dt;
   }
   segAt(t) { return this.segs.find(s => t >= s.start_s && t < s.ende_s) || null; }
   // Abschnitt vom Typ "frei": keine Hilfen aus dem Plan, nur Kamera-Korrekturen und Lob, eigene Obergrenze
@@ -811,4 +933,32 @@ export class Lektion {
     const s = this.segAt(t), nf = this.nextFixed();
     return { seg: s, phase: s?.phase || '–', gang: s?.gang || '–', hand: s?.hand || '', rest: s ? s.ende_s - t : 0, next: nf ? { code: nf.id, text: this.text(nf.id), in: nf.t_s - t } : null, total: this.end - t };
   }
+}
+
+// ---------- v2.1.2: "Lektion reagiert" (Test, Standard aus): nach dem Kommando auf Gang und Hand warten ----------
+export const REAKTION = {
+  STABIL_S: 4,      // so lange passend erkannt: ab da läuft die Zeit des Blocks
+  FRAGE_S: 15,      // so lange sicher anders erkannt: EINE Nachfrage
+  WEITER_S: 30,     // danach geht der Plan weiter
+  SATZ: { Schritt: 'F08', Trab: { Galopp: 'F13', sonst: 'F06' }, Galopp: 'F12', hand: 'F09' }, // nur vorhandene Tondateien
+};
+export class Reaktion {
+  constructor(lek) { this.lek = lek; this.seg = null; this.soll = {}; this.w = null; this.log = []; this.dehnung = 0; }
+  // neuer Block oder (nach der Pause) derselbe von vorn: wartet, wenn sich Gang oder Hand gegenüber vorher ändern
+  start(s, t, immer) {
+    const G = ['Schritt', 'Trab', 'Galopp'].includes(s.gang) ? s.gang : null, H = ['links', 'rechts'].includes(s.hand) ? s.hand : null, g = G && (immer || G !== this.soll.gang) ? G : null, h = H && (immer || H !== this.soll.hand) ? H : null;
+    if (G) this.soll.gang = G; else if (s.typ === 'frei') this.soll = {}; if (H) this.soll.hand = H; this.seg = s; this.w = g || h ? { block: s.id, gang: G, hand: h, t, d: 0, gut: 0, falsch: 0, frage: null } : null;
+  }
+  // regelmäßig, nur während die Planuhr läuft. dt = Sekunden seit dem letzten Aufruf, ist = { paar, gang, gangSicher, hand } -> Kürzel der Nachfrage oder null
+  tick(t, dt, ist) {
+    const L = this.lek, s = L.segAt(t + L.lead); if (s && s !== this.seg) this.start(s, t, false); const w = this.w, R = REAKTION; if (!w) return null;
+    L.dehnen(t + L.lead, dt); this.dehnung += dt; w.d += dt;
+    const passt = ist.paar && (!w.gang || ist.gang === w.gang) && (!w.hand || ist.hand === w.hand), gFalsch = ist.paar && w.gang && ist.gangSicher && ist.gang && ist.gang !== w.gang, hFalsch = ist.paar && w.hand && ist.hand && ist.hand !== w.hand;
+    w.gut = passt ? w.gut + dt : 0; w.falsch = gFalsch || hFalsch ? w.falsch + dt : 0; let c = null;
+    if (w.gut >= R.STABIL_S) this.ende(t, 'erkannt'); else if (w.d >= R.WEITER_S) this.ende(t, 'weiter nach ' + R.WEITER_S + ' s');
+    else if (!w.frage && w.falsch >= R.FRAGE_S) { const S = R.SATZ; c = gFalsch ? (typeof S[w.gang] === 'string' ? S[w.gang] : S[w.gang][ist.gang] || S[w.gang].sonst) : S.hand; w.frage = c; }
+    return c;
+  }
+  ende(t, wie) { const w = this.w; this.log.push({ block: w.block, soll_gang: w.gang, soll_hand: w.hand, s: +w.t.toFixed(1), gewartet_s: +w.d.toFixed(1), ende: wie, nachfrage: w.frage }); this.w = null; }
+  nachPause(t) { const d = this.lek.vonVorn(t), s = this.lek.segAt(t); if (this.w) this.ende(t, 'Pause'); if (s) { if (s.typ === 'frei') this.seg = s; else this.start(s, t, true); } return d; }
 }
