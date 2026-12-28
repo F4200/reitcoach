@@ -1,77 +1,49 @@
-import * as ort from 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.mjs';
-import { Coach, RULES, Lektion, Bildpruefung, BILD, GANG_REL, VERFOLGUNG, MODELLE, SCHWENK, BEINE, GANG2, STUFEN, Stufenwahl, Reaktion, REAKTION } from './core.js?v=2.1.2';
+import { Coach, RULES, Lektion, Bildpruefung, BILD, MODELLE, SCHWENK, GANG2, WEG, TAKT, Messtakt, Reaktion, reitstunde, schwerpunkt, SCHWERPUNKTE, GANG_KOMMANDO, SITZ, schieflage, grossSeitlich } from './core.js?v=2.2.0';
 import { Lage, LAGE_TEXT } from './lage.js?v=2.1.2';
-import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern, benennen, einheitName } from './aufnahme.js?v=2.0.14';
+import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern, teilSpeichern, benennen, einheitName } from './aufnahme.js?v=2.2.0';
+import { Rueckmeldung } from './rueckmeldung.js?v=2.2.0';
 
 const $ = id => document.getElementById(id);
 const vid = $('vid'), ov = $('ov'), ctx = ov.getContext('2d');
 const status = t => $('status').textContent = t;
 
 // ---------- Schalter der Startseite (werden gemerkt) ----------
-const OPT = { mw: false, rec: false, beine: true, reagiert: false, reiter: '', lektion: '', ...(() => { try { return JSON.parse(localStorage.getItem('rc21_u_opt') || '{}'); } catch { return {}; } })() };
-const optSpeichern = () => { OPT.mw = $('mw').checked; OPT.rec = $('rec').checked; OPT.beine = $('beine').checked; OPT.reagiert = $('reagiert').checked; OPT.reiter = $('kz').value.trim().slice(0, 6); OPT.lektion = $('lek-wahl').value || OPT.lektion; try { localStorage.setItem('rc21_u_opt', JSON.stringify(OPT)); } catch { } };
-$('mw').checked = !!OPT.mw; $('rec').checked = !!OPT.rec; $('beine').checked = OPT.beine !== false; $('reagiert').checked = OPT.reagiert === true; $('kz').value = OPT.reiter;
+// Video ist bei jedem Öffnen AUS (Wärme: mit Aufnahme fiel die Erkennung am 27.12. von 9 auf 4 B/s)
+const OPT = { mw: true, reagiert: false, reiter: '', lektion: '', frei_min: 10, lektion_min: 10, ...(() => { try { return JSON.parse(localStorage.getItem('rc21_u_opt') || '{}'); } catch { return {}; } })() };
+const optSpeichern = () => { OPT.mw = $('mw').checked; OPT.reagiert = $('reagiert').checked; OPT.reiter = $('kz').value.trim().slice(0, 6); OPT.lektion = $('lek-wahl').value || OPT.lektion; OPT.frei_min = +$('rs-frei').value; OPT.lektion_min = +$('rs-lek').value; try { localStorage.setItem('rc21_u_opt', JSON.stringify(OPT)); } catch { } };
+$('mw').checked = !!OPT.mw; $('rec').checked = false; $('reagiert').checked = OPT.reagiert === true; $('kz').value = OPT.reiter; for (const [id, v] of [['rs-frei', OPT.frei_min], ['rs-lek', OPT.lektion_min]]) if ([...$(id).options].some(o => +o.value === v)) $(id).value = v;
 
 // ---------- Modelle laden ----------
-ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
-// v2.0.14: Messschalter über die Adresse (nur für Tests): ?threads=0 (ein Kern), ?box=1|2|3 (Pferdebox jedes n-te Bild), ?regel=alt
-const Q = new URLSearchParams(location.search);
+// Messschalter über die Adresse (nur für Tests): ?threads=0 (ein Kern), ?takt=0 (ohne Messpausen), ?frei= und ?lek= (Minuten der Reitstunde)
+const Q = new URLSearchParams(location.search), VERSION = 'v2.2.0-test';
 const THREADS = Q.get('threads') === '0' || !self.crossOriginIsolated ? 1 : Math.min(4, navigator.hardwareConcurrency || 2);
-ort.env.wasm.numThreads = THREADS;
-if (+Q.get('box') >= 1) VERFOLGUNG.SEG_JEDES = Math.round(+Q.get('box'));
-if (Q.get('regel') === 'alt') GANG_REL.AN = GANG2.AN = false; if (Q.get('regel') === 'v2.0.14') GANG2.AN = false; // ohne Angabe: Regel vom 27.12.2026 (GANG2)
-let seg = null; // v2.1: Sitzungen je Aufgabe { pferd, reiterin, kopf } (Name seg bleibt als "geladen"-Zeichen)
-const VERSION = 'v2.1.2-test';
-let backend = 'CPU';
-// v2.1: Modelle aus MODELLE (core.js), eine Datei je Aufgabe, keine YOLO-Dateien
-const ladeDatei = async datei => new Uint8Array(await (await fetch(datei)).arrayBuffer());
-const ladeHaupt = async () => {
-  const opt = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' }, s = {}, A = Object.entries(MODELLE);
-  for (const [i, [a, m]] of A.entries()) { status('Lade Modell ' + (i + 1) + '/' + A.length + ' …'); s[a] = await ort.InferenceSession.create(await ladeDatei(m.datei), opt); }
-  seg = s; status('Bereit. (' + VERSION + ' · ' + backend + ')');
-};
-// Bei "Aufnahme an" rechnet die Erkennung in einem Worker, sonst ruckelt das aufgenommene Bild.
-let hg = null; // Hintergrund-Erkennung: { w, frage(m) }
-async function ladeHintergrund() {
-  const w = new Worker(new URL('./erkennung-worker.js?v=2.1.2&t=' + THREADS, import.meta.url), { type: 'module' }), offen = new Map(); let nr = 0;
-  const ab = t => { for (const o of offen.values()) o.rej(new Error(t)); offen.clear(); };
-  w.onerror = e => ab(e.message || 'Worker-Fehler');
-  w.onmessage = ({ data: m }) => { const o = offen.get(m.id); offen.delete(m.id); if (m.fehler) o?.rej(new Error(m.fehler)); else o?.res(m.out); };
-  const frage = (m, tr) => new Promise((res, rej) => { offen.set(++nr, { res, rej }); w.postMessage({ ...m, id: nr }, tr || []); });
-  status('Lade Modelle (Hintergrund) …');
-  try { await frage({ lade: Object.fromEntries(Object.entries(MODELLE).map(([a, m]) => [a, new URL(m.datei, location.href).href])) }); } catch (e) { w.terminate(); throw e; }
-  hg = { w, frage }; backend = 'CPU (Hintergrund)'; status('Bereit. (' + VERSION + ' · ' + backend + ')');
+// v2.2.0: Die Erkennung rechnet immer im Hintergrund (Rechenteil). Nach jedem Lauf wird er beendet und für den nächsten neu geladen.
+let hg = null, neuGeladen = 0; const AUFGABEN = ['eins', 'reiterin', 'pferd'];
+async function ladeRechenteil() {
+  rechenteilZu(); const w = new Worker(new URL('./erkennung-worker.js?v=2.1.2&t=' + THREADS, import.meta.url), { type: 'module' }), offen = new Map(); let nr = 0;
+  const h = { w, haengt: 0, offen, ab: t => { for (const o of offen.values()) o.rej(new Error(t)); offen.clear(); }, frage: (m, tr) => new Promise((res, rej) => { h.haengt = 0; offen.set(++nr, { res, rej }); w.postMessage({ ...m, id: nr }, tr || []); }) };
+  w.onerror = e => h.ab(e.message || 'Worker-Fehler');
+  w.onmessage = ({ data: m }) => { const o = offen.get(m.id); offen.delete(m.id); h.haengt = 0; if (m.fehler) o?.rej(new Error(m.fehler)); else o?.res(m.out); };
+  try { await h.frage({ lade: Object.fromEntries(AUFGABEN.map(a => [a, new URL(MODELLE[a].datei, location.href).href])) }); } catch (e) { w.terminate(); throw e; }
+  hg = h;
 }
-async function ladeErkennung() {
-  const soll = $('rec').checked;
-  if (soll && !hg) {
-    try { await ladeHintergrund(); } catch (e) { console.warn('Hintergrund-Erkennung:', e.message); if (!seg) await ladeHaupt(); return; }
-    const alt = seg; seg = null; if (alt) for (const x of Object.values(alt)) try { await x.release(); } catch { }
-  } else if (!soll && (hg || !seg)) { hg?.w.terminate(); hg = null; backend = 'CPU'; if (!seg) await ladeHaupt(); }
-}
+function rechenteilZu() { const h = hg; hg = null; if (h) { h.w.terminate(); h.ab('Rechenteil beendet'); } }
 let ready = Promise.resolve();
-const erkennungNeu = () => ready = ready.then(ladeErkennung).catch(e => status('Fehler beim Laden: ' + e.message));
+const erkennungNeu = () => ready = ready.then(async () => { if (hg) return; status('Lade Modelle …'); await ladeRechenteil(); status('Bereit. (' + VERSION + ' · ' + THREADS + (THREADS > 1 ? ' Kerne)' : ' Kern)')); }).catch(e => status('Fehler beim Laden: ' + e.message));
 erkennungNeu();
-// Zeitmessung je Bild: warten aufs Bild, Ausschnitt, je Modell, Rest
-let zm = null; const zmStart = () => zm = { warten: [], ausschnitt: [], pferd: [], reiterin: [], kopf: [], beine: [], schwenk: [], gesamt: [] }, zmAdd = (k, v) => { if (zm) zm[k].push(v); };
-const zmBericht = () => { if (!zm || !zm.gesamt.length) return null; const o = {}; for (const k in zm) { const a = zm[k]; o[k + '_ms'] = a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null; } for (const k of ['pferd', 'reiterin', 'kopf', 'beine']) o[k + '_laeufe_je_bild'] = +(zm[k].length / zm.gesamt.length).toFixed(2); return o; };
-let msBeine = null;
-let msSek = { pferd: [], reiterin: [], kopf: [], beine: [] }; // ms je Modell für die Messwerte je Sekunde
-async function run(name, data, dims) { const w = performance.now(); try { return await run0(name, data, dims); } finally { const d = performance.now() - w; zmAdd(name, d); msSek[name]?.push(d); } }
-async function run0(name, data, dims) {
-  const netz = name === 'beine' ? BEINE.MODELL : name;
-  if (hg) return hg.frage({ name: netz, data, dims });
-  const s = seg[netz], o = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', data, dims) }), r = {};
-  for (const k in o) r[k] = { data: o[k].data, dims: o[k].dims };
-  return r;
-}
+// Rechenteil ausgefallen oder hängt (z. B. nach einem Anruf): im laufenden Ritt neu laden, höchstens 3x
+async function rechenteilNeu(e) { diagEreignis('Rechenteil neu gestartet: ' + (e.message || e)); if (++neuGeladen > 3) throw e; hinweis('Erkennung startet neu …', Infinity); await ladeRechenteil(); hinweis('Erkennung läuft wieder', 3000); }
+// Zeitmessung: ms je Modell und Nebenarbeit, je Sekunde (Messwerte), je Minute und gesamt; nur Summen, keine wachsenden Listen
+let zm = {}, msSek = {}; const zmAdd = (k, v) => { for (const z of [zm, msSek, minute?.ms]) if (z) { const a = z[k] ||= [0, 0]; a[0] += v; a[1]++; } }, zmMittel = (z, k) => z?.[k] ? Math.round(z[k][0] / z[k][1]) : null;
+const zmBericht = () => zm.gesamt ? { ...Object.fromEntries(Object.keys(zm).map(k => [k + '_ms', zmMittel(zm, k)])), ...Object.fromEntries(AUFGABEN.map(k => [k + '_laeufe_je_bild', +((zm[k]?.[1] || 0) / zm.gesamt[1]).toFixed(2)])) } : null;
+async function run(name, data, dims) { const w = performance.now(); if (!hg) throw new Error('Rechenteil fehlt'); try { return await hg.frage({ name, data, dims }); } finally { zmAdd(name, performance.now() - w); } }
 
 // ---------- Ausschnitt fürs Modell ----------
-const PC = {}; // Leinwand je Ausschnittgröße
-// v2.0.14: Jede Auswertung arbeitet auf EINEM festgehaltenen Bild (fc) mit dessen Zeit, nicht auf dem laufenden Video.
-// Ein dauernder requestVideoFrameCallback hält jedes neue Videobild sofort in einer zweiten Leinwand fest (Zeit aus den Bilddaten:
-// Kamera captureTime, sonst presentationTime; Datei mediaTime). Die Auswertung nimmt das neueste davon ohne Warten.
-let fc = document.createElement('canvas'), fcB = document.createElement('canvas'), neuB = null, vfcLauf = 0;
+let PC = {}; // Leinwand je Ausschnittgröße
+// Jede Auswertung arbeitet auf EINEM festgehaltenen Bild (fc) mit dessen Zeit, nicht auf dem laufenden Video.
+// v2.2.0: Das Kamerabild wird nur kopiert, wenn die Auswertung eines braucht (wunsch), höchstens 9x je s und nie in der Messpause.
+let fc = document.createElement('canvas'), wunsch = false, neuB = null, vfcLauf = 0;
+function leinwaendeFrei() { for (const c of [fc, grauC?.canvas, ...Object.values(PC).map(x => x.canvas)]) if (c) c.width = c.height = 0; fc = document.createElement('canvas'); grauC = null; PC = {}; } // Größe 0 gibt den Speicher sofort frei
 const RVFC = 'requestVideoFrameCallback' in HTMLVideoElement.prototype;
 function malen(c) { const W = vid.videoWidth, H = vid.videoHeight; if (c.width !== W || c.height !== H) { c.width = W; c.height = H; } c.getContext('2d', { willReadFrequently: true }).drawImage(vid, 0, 0, W, H); } // Leinwand im Speicher: Ausschnitt lesen ohne Grafik-Rückweg
 function bildFesthalten() { malen(fc); }
@@ -81,24 +53,23 @@ function bildZeitAus(now, md, uhr) {
 }
 function vfcStart() {
   if (!RVFC) return; const lauf = ++vfcLauf;
-  const cb = (now, md) => { if (lauf !== vfcLauf || !running) return; const uhr = performance.now(); malen(fcB); neuB = { ...bildZeitAus(now, md, uhr), uhr }; vid.requestVideoFrameCallback(cb); };
+  const cb = (now, md) => { if (lauf !== vfcLauf || !running) return; if (wunsch) { const uhr = performance.now(); wunsch = false; malen(fc); neuB = { ...bildZeitAus(now, md, uhr), uhr }; } vid.requestVideoFrameCallback(cb); };
   vid.requestVideoFrameCallback(cb);
 }
-function vfcStop() { vfcLauf++; neuB = null; }
-// Nächstes Bild: liegt schon ein neues bereit, sofort (Leinwände tauschen); sonst warten (höchstens 500 ms, danach Uhr)
+function vfcStop() { vfcLauf++; neuB = null; wunsch = false; }
+// Nächstes Bild bestellen und abwarten; null = 0,5 s lang kam keines (Kamera steht oder startet neu)
 async function holeBild() {
-  const w0 = performance.now();
-  while (RVFC && !neuB && performance.now() - w0 < 500 && running) await new Promise(r => setTimeout(r, 4));
-  if (neuB) { const b = neuB; neuB = null; [fc, fcB] = [fcB, fc]; return { t: b.t, uhr: performance.now(), q: b.q, versatz: b.ms != null ? performance.now() - b.ms : null }; }
-  if (RVFC && running) vfcStart(); // z. B. nach Kamera-Neustart: Rückrufkette neu anstoßen
-  const uhr = performance.now(); bildFesthalten(); const z = bildZeitAus(uhr, null, uhr); return { t: z.t, uhr, q: z.q, versatz: null };
+  if (!RVFC) { const uhr = performance.now(); bildFesthalten(); const z = bildZeitAus(uhr, null, uhr); return { t: z.t, uhr, q: z.q, versatz: null }; }
+  const w0 = performance.now(); neuB = null; wunsch = true; while (!neuB && performance.now() - w0 < 500 && running) await new Promise(r => setTimeout(r, 3));
+  wunsch = false; const b = neuB; neuB = null; if (!b) { if (running) vfcStart(); return null; } // Rückrufkette neu anstoßen
+  return { t: b.t, uhr: performance.now(), q: b.q, versatz: b.ms != null ? performance.now() - b.ms : null };
 }
 // Zittern der Bildabstände (je Sekunde und gesamt)
 let bz = null;
 const bzStart = () => bz = { q: {}, dts: [], vs: [], sek: [], letzt: null };
 function bzBild(fr) {
   if (!bz) return; bz.q[fr.q] = (bz.q[fr.q] || 0) + 1;
-  if (bz.letzt !== null) { const dt = fr.t - bz.letzt; if (dt > 0 && dt < 2) { bz.dts.push(dt); bz.sek.push(dt); } }
+  if (bz.letzt !== null) { const dt = fr.t - bz.letzt; if (dt > 0 && dt < 1) { bz.dts.push(dt); bz.sek.push(dt); } }
   bz.letzt = fr.t; if (fr.versatz != null) bz.vs.push(fr.versatz);
 }
 const sdOf = a => { if (a.length < 2) return null; const m = a.reduce((x, y) => x + y, 0) / a.length; return Math.sqrt(a.reduce((x, y) => x + (y - m) ** 2, 0) / a.length); };
@@ -129,10 +100,17 @@ function grau() {
   zmAdd('schwenk', performance.now() - w0); return { d: g, w: W, h: H };
 }
 // v2.1: Drehsensor (Drehrate um die Senkrechte, Grad/s). Freigabe beim Antippen von Start; ohne Freigabe läuft alles weiter.
+// v2.2.0: Schieflage (Grad) aus demselben Sensor, Mittel seit dem letzten Bild
+let lagSumme = [0, 0, 0], lagN = 0, lagLetzt = null, lagMeldW = -1e9;
+function lageJetzt() { if (lagN) { lagLetzt = schieflage(lagSumme.map(x => x / lagN)); lagSumme = [0, 0, 0]; lagN = 0; } else if (drehStatus !== 'an') lagLetzt = null; return lagLetzt; }
+function schiefMelden() { // am Bildschirm, höchstens 1x je min; keine Ansage
+  const s = coach.sitz, w = performance.now(); if (!vid.srcObject || !s || jetztS() < 10 || w - lagMeldW < 60000 || !$('hinweis').hidden || s.gerade() || MT?.pause || (s.hatLage && s.G.length < 5)) return; lagMeldW = w; // kurz nach einer Messpause fehlen noch Werte
+  const t = !s.hatLage ? 'Lagesensor fehlt' : Math.abs(s.schief) > SITZ.SCHIEF_MAX ? 'Handy steht schief (' + String(Math.abs(s.schief)).replace('.', ',') + '°)' : 'Handy wackelt'; diagEreignis(t); hinweis(t + '. Oberkörper wird nicht angesagt.', 6000);
+}
 let drehStatus = 'nicht angefragt', drehSumme = 0, drehN = 0, schwer = null;
 function drehEvent(e) {
   const r = e.rotationRate, g = e.accelerationIncludingGravity; if (!r || r.alpha == null) return;
-  if (g && g.x != null) { const n = Math.hypot(g.x, g.y, g.z) || 1; schwer = [g.x / n, g.y / n, g.z / n]; }
+  if (g && g.x != null) { const n = Math.hypot(g.x, g.y, g.z) || 1; schwer = [g.x / n, g.y / n, g.z / n]; for (let i = 0; i < 3; i++) lagSumme[i] += schwer[i]; lagN++; }
   if (!schwer) return; drehSumme += r.beta * schwer[0] + r.gamma * schwer[1] + r.alpha * schwer[2]; drehN++; // beta um x, gamma um y, alpha um z
 }
 function drehFreigabe() { // muss direkt im Fingertipp laufen
@@ -147,7 +125,7 @@ let tonBis = 0; // bis dahin läuft noch eine Ansage (performance.now)
 let voice = null, muted = false, busyUntil = 0, nSaid = 0, unlocked = false, sIdx = { 'Coach startet.': 's00' };
 // Web Audio: einmal per Fingertipp gestartet, danach dürfen Ansagen jederzeit kommen (iOS)
 try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { } // auch bei Stumm-Schalter
-const KZ_TEXT = { 'Die Zügel ruhig dran lassen, nicht zupfen.': 'K01' }; // Korrektur-Satz -> Kürzel in index-kuerzel.json
+const KZ_TEXT = { 'Jetzt ist es schon viel besser.': 'L24', 'Die Zügel ruhig dran lassen, nicht zupfen.': 'K01' }; // Korrektur-Satz -> Kürzel in index-kuerzel.json
 const TEXT_NEU = { 'Zügel gleichmäßig dran lassen, nicht zupfen.': 'Die Zügel ruhig dran lassen, nicht zupfen.' }; // Satz aus core.js -> Satz der Tondatei (core.js bleibt unverändert)
 let actx = null, soundsReady = null, cur = null; const bufs = {}; let KZ = {}; // KZ: Kürzel (F01 …) -> Datei (s47 …)
 async function loadSounds() {
@@ -206,15 +184,33 @@ function say(text) {
 
 // ---------- Ablauf ----------
 const FREQ = { ruhig: { gapAny: 12, gapCat: 30, gapPraise: 24, maxPerMin: 3, gapCatSlow: 60 }, normal: { gapAny: 8, gapCat: 20, gapPraise: 16, maxPerMin: 5, gapCatSlow: 40 }, viel: { gapAny: 6, gapCat: 14, gapPraise: 10, maxPerMin: 8, gapCatSlow: 30 } };
-// v2.1.2: Stufe voll / sparsam / minimal aus der laufend gemessenen Geschwindigkeit, höchstens STUFEN.MAX_BPS Bilder je s
-let wahl = null, sz = null, ueb = [];
-const stufenBericht = () => wahl && { stufe: wahl.name, max_bps: STUFEN.MAX_BPS, wechsel: wahl.log, s_je_stufe: wahl.s };
-function stufeBild(r) {
-  if (!wahl || !vid.srcObject) return; const w = performance.now(); sz ||= { w, n: 0, b: 0 }; sz.n++; if (r.beinLauf) sz.b++;
-  const d = (w - sz.w) / 1000; if (d < 1) return; const v = wahl.name; if (d < 2.5) coach.stufe = wahl.sekunde((w - t0) / 1000, sz.n / d, sz.b >= sz.n / 2); wahl.s[v] = Math.round(10 * ((wahl.s[v] || 0) + d)) / 10; sz = { w, n: 0, b: 0 };
+// v2.2.0: Messen und Pause im Wechsel (Messtakt in core.js), Werte je Minute
+let MT = null, minute = null, minuten = [], messSek = { n: 0, m: 0 }, pauseSek = new Set();
+const jetztS = () => (performance.now() - t0) / 1000, live = () => !!vid.srcObject || echtzeit;
+const neueMinute = () => ({ s0: jetztS(), n: 0, m: 0, pause: 0, ms: {}, stufe: MT?.name() ?? null });
+function minuteZu() { const a = minute, d = jetztS() - a.s0; if (d < 5) return; minuten.push({ minute: minuten.length + 1, sekunden: Math.round(d), bps: a.m ? +(a.n / a.m).toFixed(1) : null, bilder: a.n, messzeit_s: Math.round(a.m), pause_s: Math.round(a.pause), ms_pferd_beine_kopf: zmMittel(a.ms, 'eins'), ms_reiterin: zmMittel(a.ms, 'reiterin'), ms_kontrolle: zmMittel(a.ms, 'pferd'), ms_je_bild: zmMittel(a.ms, 'gesamt'), takt: a.stufe }); }
+// -> true, solange Messpause ist. Gang, Anzeige und Bildprüfung bleiben stehen; Lektion und Stimme laufen weiter
+function messPause() {
+  if (!MT || !live()) return false; const vor = MT.pause, p = MT.tick(jetztS(), !BP || BP.nurAnzeige || BP.zustand === 'da' || MT.stufe > 0);
+  if (p !== vor) taktWechsel(); return p;
+}
+function taktWechsel() { BP?.messPause(MT.pause, bildZeit()); $('fps').textContent = MT.pause ? 'Messpause (Handy kühlt)' : fpsText; }
+let fpsText = '–';
+function taktSekunde(dt) { // 1x je s aus diagTick
+  if (!minute) return; const { n, m } = messSek; messSek = { n: 0, m: 0 }; minute.n += n; minute.m += m; if (MT?.pause) { minute.pause += dt; pauseSek.add(Math.floor(K ? planT() : jetztS())); }
+  if (n && m > 0.2) { fpsText = (n / m).toFixed(1) + ' Bilder/s'; if (!MT?.pause) $('fps').textContent = fpsText; }
+  const v = MT?.stufe; MT?.sekunde(jetztS(), n, m); if (MT && MT.stufe !== v) diagEreignis('Takt: ' + MT.name()); if (jetztS() - minute.s0 >= 60) { minuteZu(); minute = neueMinute(); }
+}
+const taktBericht = () => ({ an: !!MT, max_bps: WEG.MAX_BPS, takt: MT?.name() ?? 'ohne Pausen', wechsel: MT?.log ?? [], pausen: MT?.pausen ?? 0 });
+// Kurzer, deutlicher Startton (3 x 2 kHz) und weißer Blitz, damit sich das GoPro-Video zuordnen lässt
+let startton = null, ueb = [];
+function starttonSpielen() {
+  const ab = 0.05; if (actx && !muted) try { const T = actx.currentTime + ab; for (let i = 0; i < 3; i++) { const o = actx.createOscillator(), g = actx.createGain(); o.frequency.value = 2000; g.gain.setValueAtTime(0, T + i * 0.3); g.gain.linearRampToValueAtTime(0.8, T + i * 0.3 + 0.01); g.gain.setValueAtTime(0.8, T + i * 0.3 + 0.15); g.gain.linearRampToValueAtTime(0, T + i * 0.3 + 0.17); o.connect(g); g.connect(actx.destination); if (rec?.mix) g.connect(rec.mix); o.start(T + i * 0.3); o.stop(T + i * 0.3 + 0.2); } } catch { }
+  const ms = Date.now() + 1000 * ab; startton = { utc_ms: Math.round(ms), utc: new Date(ms).toISOString(), s: +(jetztS() + ab).toFixed(2), muster: '3 x 0,15 s, 2000 Hz, Abstand 0,3 s, dazu weißer Blitz', verzug_kopfhoerer_ms: actx?.outputLatency ? Math.round(1000 * actx.outputLatency) : null };
+  tonBis = Math.max(tonBis, performance.now() + 1000); const b = $('blitz'); b.hidden = false; setTimeout(() => b.hidden = true, 700);
 }
 let coach = new Coach(FREQ.normal), running = false, t0 = 0, last = null, banner = null, log = [], stats, wake = null, echtzeit = false;
-function resetStats() { optSpeichern(); BEINE.AN = $('beine').checked; wahl = new Stufenwahl(); wahl.s = {}; sz = null; ueb = []; msBeine = null; mwOn = haken.messwerte; $('fps').textContent = '–'; mw = []; mwT = []; mwA = null; learn = { samples: [], marks: [] }; lastSampleT = -9; stats = { frames: 0, horse: 0, ang: [], gait: {}, msgs: [], start: Date.now(), fault: {}, seen: {}, work: 0, maxWork: 0, lastT: null, walks: 0, prevG: null }; }
+function resetStats() { optSpeichern(); ueb = []; ub = []; ubAuf = null; startton = null; neuGeladen = 0; MT = Q.get('takt') === '0' ? null : new Messtakt(0); minuten = []; minute = null; messSek = { n: 0, m: 0 }; pauseSek = new Set(); zm = {}; msSek = {}; fpsText = '–'; mwOn = haken.messwerte; $('fps').textContent = '–'; mw = []; mwT = []; mwA = null; learn = { samples: [], marks: [] }; lastSampleT = -9; stats = { frames: 0, horse: 0, ang: [], gait: {}, msgs: [], start: Date.now(), fault: {}, seen: {}, work: 0, maxWork: 0, lastT: null, walks: 0, prevG: null }; }
 
 // ---------- Kamera und Mikro öffnen ----------
 const KAMERA = { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } };
@@ -298,8 +294,8 @@ function starteAufnahme(mitBild, kennung) {
   A.takt = setInterval(() => A.bericht({ version: VERSION, summary: null, ansagen: log, ...(K ? { lektion: lessonData() } : {}), ...mwData(), ...zusatz(), fertig: false, sent: false }, false), 30000);
 }
 // Zusatzfelder im Bericht
-const technik = () => ({ beine: { an: BEINE.AN, modell: MODELLE[BEINE.MODELL].datei.split('/').pop(), jedes_n_bild: BEINE.JEDES, tempo_ab: BEINE.TEMPO_AB, nur_mitgeschrieben: !GANG2.AN }, modelle: Object.fromEntries(Object.entries(MODELLE).map(([a, m]) => [a, m.datei.split('/').pop()])), drehsensor: drehStatus, mitfuehren: VERFOLGUNG.MITFUEHREN, gangregel: GANG2.AN ? 'Tempo, Beine, Reiterin (27.12.2026)' : GANG_REL.AN ? 'relativ zur Box (v2.0.14)' : 'alt (v2.0.13)', box_jedes_n_bild: VERFOLGUNG.SEG_JEDES, threads: ort.env.wasm.numThreads, cross_origin_isolated: !!self.crossOriginIsolated, bildzeit_rvfc: RVFC });
-const zusatz = () => ({ einheit, technik: { ...technik(), zeit_je_bild: zmBericht(), stufen: stufenBericht() }, uebergaenge: ueb, bildzeit: bzBericht(), reiter: OPT.reiter || null, lektion_id: K?.kennung || null, haken: { ...haken, text: hakenText(haken) }, kamera_oeffnen: kamLog, ...(freigabe ? { freigabe_nach_stopp: freigabe } : {}), ...(diag ? { diagnose: diagBericht() } : {}), ...(BP ? { bild: bildBericht() } : {}), ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
+const technik = () => ({ modelle: Object.fromEntries(AUFGABEN.map(a => [a, MODELLE[a].datei.split('/').pop()])), drehsensor: drehStatus, gangregel: 'Tempo, Beine, Reiterin (27.12.2026)', reiterin_jedes_n_bild: WEG.REITERIN_JEDES, kontrolle_alle_s: WEG.KONTROLLE_S, kontrolle: coach.kontrolle, threads: THREADS, cross_origin_isolated: !!self.crossOriginIsolated, bildzeit_rvfc: RVFC });
+const zusatz = () => ({ einheit, technik: { ...technik(), zeit_je_bild: zmBericht(), messtakt: taktBericht(), rechenteil_neustarts: neuGeladen }, startton, je_minute: minuten, unterbrechungen: ub, uebergaenge: ueb, bildzeit: bzBericht(), reiter: OPT.reiter || null, lektion_id: K?.kennung || null, haken: { ...haken, text: hakenText(haken) }, kamera_oeffnen: kamLog, ...(freigabe ? { freigabe_nach_stopp: freigabe } : {}), ...(diag ? { diagnose: diagBericht() } : {}), ...(BP ? { bild: bildBericht() } : {}), ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
 
 // ---------- Gemeinsame Bildprüfung (Logik: Bildpruefung in core.js): Ampel, Hinweis, Ansage, Pause der Lektion ----------
 // Ein Takt für alles: erst Einfrieren/Kamera-Neustart (kamPruefen), dann Pferd/Reiter. Stehendes Bild zählt als "nicht erkannt".
@@ -338,7 +334,7 @@ function bildAnsage(codes, t) {
       if (!running || BP !== B || B.ruhe) return;
       if (!muted && playBuf(n) === null) tts(BILD_TEXT[c]);
       if (K) noteLesson(K.lek.add(planT(), c, 'pause', dauer(c), BILD_TEXT[c]));
-      else { banner = { msg: [BILD_TEXT[c], 'info'], w: performance.now() }; showBanner(); log.push({ t: Math.round(t), text: BILD_TEXT[c], kind: 'info', code: n || 'TTS', art: 'bild' }); $('cnt').textContent = 'Ansagen: ' + log.length; }
+      else { banner = { msg: [BILD_TEXT[c], 'info'], w: performance.now() }; showBanner(); merkeAnsage({ t: Math.round(t), text: BILD_TEXT[c], kind: 'info', code: n || 'TTS', art: 'bild' }); $('cnt').textContent = 'Ansagen: ' + log.length; }
     }, Math.max(0, ab - performance.now()));
   }
   tonBis = w; busyUntil = Math.max(busyUntil, w);
@@ -381,7 +377,7 @@ let kam = null;
 const kc = Object.assign(document.createElement('canvas'), { width: 64, height: 48 }), kx = kc.getContext('2d', { willReadFrequently: true });
 const sek = () => +(K ? planT() : (performance.now() - t0) / 1000).toFixed(1);
 function kamStatus() { const t = vid.srcObject?.getVideoTracks()[0]; if (!t) return { an: false }; const s = t.getSettings?.() || {}; return { an: true, name: t.label, zustand: t.readyState, stumm: t.muted, breite: s.width ?? vid.videoWidth, hoehe: s.height ?? vid.videoHeight, bilder_pro_s: s.frameRate ?? null }; }
-function kamStart() { kamStop(); lage = new Lage(); kam = { start: kamStatus(), ereignisse: [], neustarts: 0, steht: null, alt: null, neuW: performance.now(), pruefW: performance.now(), laeuft: false }; if (kam.start.an) kam.timer = setInterval(bildTakt, 500); }
+function kamStart() { kamStop(); lage = new Lage(); kam = { start: kamStatus(), ereignisse: [], neustarts: 0, folge: 0, steht: null, alt: null, neuW: performance.now(), pruefW: performance.now(), laeuft: false }; if (kam.start.an) kam.timer = setInterval(bildTakt, 500); }
 function kamStop() { if (kam) clearInterval(kam.timer); $('quer').hidden = true; }
 const kamBericht = () => ({ status_start: kam.start, einfrier_ereignisse: kam.ereignisse.map(e => e === kam.steht ? { ...e, dauer_s: +((performance.now() - kam.neuW) / 1000).toFixed(1) } : e), neustarts: kam.neustarts, lage: lage?.bericht() ?? null });
 function kamPruefen() {
@@ -389,15 +385,14 @@ function kamPruefen() {
   const pause = w - k.pruefW > 1500 || document.hidden; k.pruefW = w;
   kx.drawImage(vid, 0, 0, 64, 48); const d = new Uint32Array(kx.getImageData(0, 0, 64, 48).data.buffer), neu = !k.alt || d.some((v, i) => v !== k.alt[i]); k.alt = d;
   if (neu) {
-    if (k.steht) { k.steht.dauer_s = +((w - k.neuW) / 1000).toFixed(1); k.steht.behoben = true; k.steht = null; hinweis('Kamera läuft wieder', 3000); }
+    if (k.steht) { k.steht.dauer_s = +((w - k.neuW) / 1000).toFixed(1); k.steht.behoben = true; k.steht = null; k.folge = 0; hinweis('Kamera läuft wieder', 3000); }
     k.neuW = w; return;
   }
   if (pause && !k.steht) { k.neuW = w; return; } // Seite war kurz angehalten, kein Einfrieren
   if (w - k.neuW < STEHT_S * 1000) return;
   if (!k.steht) { k.steht = { s: +(sek() - (w - k.neuW) / 1000).toFixed(1), start_utc_ms: Math.round(Date.now() - (w - k.neuW)), dauer_s: null, neustarts: 0, behoben: false }; k.ereignisse.push(k.steht); k.versuchW = -1e9; }
-  if (k.laeuft || w - k.versuchW < STEHT_S * 1000) return;
-  if (k.neustarts >= MAX_NEUSTART) { hinweis('Kamerabild steht. Bitte Handy prüfen.', Infinity); return; }
-  k.neustarts++; k.steht.neustarts++; hinweis('Kamerabild steht. Kamera startet neu (' + k.neustarts + ' von ' + MAX_NEUSTART + ') …', Infinity); kamNeu(k);
+  const oft = k.folge >= MAX_NEUSTART; if (k.laeuft || w - k.versuchW < (oft ? 20 : STEHT_S) * 1000) return; // nach 3 Versuchen (z. B. im Anruf) weiter alle 20 s
+  k.folge++; k.neustarts++; k.steht.neustarts++; hinweis(oft ? 'Kamerabild steht. Bitte Handy prüfen.' : 'Kamerabild steht. Kamera startet neu (' + k.folge + ' von ' + MAX_NEUSTART + ') …', Infinity); kamNeu(k);
 }
 async function kamNeu(k) {
   k.laeuft = true; let zuSpaet = false;
@@ -412,7 +407,7 @@ async function kamNeu(k) {
 
 async function startSession(src) {
   await checkUnsaved();
-  await ready; if (!seg && !hg) return;
+  await ready; if (!hg) return;
   haken = { video: $('rec').checked, messwerte: $('mw').checked }; freigabe = null;
   if (src === 'cam') {
     const st = await oeffneKamera(haken.video);
@@ -422,70 +417,84 @@ async function startSession(src) {
   if (!vid.srcObject && !echtzeit) { vid.pause(); vid.currentTime = 0; } // Datei: Bild fuer Bild (VIDEO_STEP), nicht in Echtzeit
   wakeAn('start');
   $('start').style.display = 'none'; $('panel').hidden = false; $('bar').hidden = false; $('report').style.display = 'none'; $('lmbar').hidden = !learnOn;
-  coach = new Coach(FREQ[$('freq').value]); bzStart(); zmStart(); resetStats(); log = []; running = true; t0 = performance.now(); kam = null; recFehler = null; bildWeg(); diagStart();
-  if (src === 'cam') { last = null; banner = null; kamStart(); starteAufnahme(true, 'frei'); }
+  coach = new Coach(FREQ[$('freq').value]); bzStart(); resetStats(); log = []; running = true; t0 = performance.now(); kam = null; recFehler = null; bildWeg(); diagStart();
+  minute = neueMinute(); if (src === 'cam') { last = null; banner = null; kamStart(); starteAufnahme(true, 'frei'); starttonSpielen(); }
   else if (echtzeit) { last = null; banner = null; starteAufnahme(true, 'datei'); }
   einheitSetzen(src === 'cam' ? 'frei' : 'datei'); bildStart(false);
   vid.onended = () => stopSession();
-  loop();
+  loop().catch(ausgefallen);
 }
 const VIDEO_STEP = 1 / 15; // v2.0.14: Datei Bild für Bild mit 15 B/s (neue Gangregel braucht mindestens 10 B/s); Echtzeit-Datei: siehe echtzeit
 const seek = x => new Promise(res => { let to; const done = () => { vid.removeEventListener('seeked', done); clearTimeout(to); res(); }; to = setTimeout(done, 3000); vid.addEventListener('seeked', done); vid.currentTime = x; });
+const ausgefallen = e => { console.warn('Erkennung:', e.message); diagEreignis('Erkennung ausgefallen: ' + (e.message || e)); if (running) hinweis('Erkennung ausgefallen. Bitte Stopp drücken und neu starten.', Infinity); };
 async function loop() {
-  let n = 0, tf = performance.now(), wB = -1e9; vfcStart();
-  while (running) {
-    if (vid.readyState < 2) { await new Promise(r => requestAnimationFrame(r)); continue; }
-    if (kam?.steht) { await sleep(200); continue; } // stehendes Bild nicht auswerten
-    let fr;
-    if (!vid.srcObject && !echtzeit) { bildFesthalten(); fr = { t: vid.currentTime, uhr: performance.now(), q: 'Datei Bild für Bild', versatz: null }; }
-    else { const rest = wB + 1000 / STUFEN.MAX_BPS - performance.now(); if (rest > 1) await sleep(rest); wB = performance.now(); if (!running) break; const w0 = wB; fr = await holeBild(); zmAdd('warten', performance.now() - w0); }
+  let soll = performance.now(); vfcStart(); const lauf = stats;
+  while (running && stats === lauf) {
+    if (document.hidden || vid.readyState < 2) { await sleep(100); continue; }
+    if (messPause()) { await sleep(60); soll = performance.now(); continue; }
+    if (kam?.steht) { await sleep(200); soll = performance.now(); continue; } // stehendes Bild nicht auswerten
+    let fr; const a = performance.now();
+    if (!live()) { bildFesthalten(); fr = { t: vid.currentTime, uhr: performance.now(), q: 'Datei Bild für Bild', versatz: null }; }
+    else { const rest = soll - a - 25; if (rest > 1) await sleep(rest); if (!running) break; soll = Math.max(performance.now(), soll) + 1000 / WEG.MAX_BPS; const w0 = performance.now(); fr = await holeBild(); zmAdd('warten', performance.now() - w0); if (!fr) continue; }
     if (!running) break;
-    const t = fr.t; bzBild(fr); const wS = performance.now();
-    const r = await coach.step(t, fc.width, fc.height, getPatch, run, { grau, dreh: drehJetzt() }); zmAdd('gesamt', performance.now() - wS);
-    if (!running) break; if (diag) diag.erk++;
+    const t = fr.t; bzBild(fr); const wS = performance.now(); let r;
+    try { r = await coach.step(t, fc.width, fc.height, getPatch, run, { grau, dreh: drehJetzt(), schief: lageJetzt()?.schief ?? null }); } catch (e) { if (!running) break; await rechenteilNeu(e); soll = performance.now(); continue; }
+    zmAdd('gesamt', performance.now() - wS); if (!running || stats !== lauf) break; if (diag) diag.erk++;
     if (BP) { BP.frame(bildZeit(), r); bildTick(); }
-    stufeBild(r); if (r.uebergaenge) ueb.push(...r.uebergaenge.map(u => ({ ...u, ...(K && vid.srcObject ? { plan_s: +(planT() - (bildZeit() - u.s)).toFixed(1) } : {}) })));
+    if (r.uebergaenge) ueb.push(...r.uebergaenge.map(u => ({ ...u, ...(K && vid.srcObject ? { plan_s: +(planT() - (bildZeit() - u.s)).toFixed(1) } : {}) })));
     last = r; if (K) K.lastFrameW = performance.now(); record(r); sample(r); messwerte(r); draw(r); panel(r);
-    if (r.msg && TEXT_NEU[r.msg[0]]) r.msg = [TEXT_NEU[r.msg[0]], r.msg[1]];
+    if (r.msg && TEXT_NEU[r.msg[0]]) r.msg = [TEXT_NEU[r.msg[0]], ...r.msg.slice(1)];
     if (r.msg) { const art = { p: 'lob', c: 'korrektur' }[r.msg[1]] || 'info'; if (!bildDarf(art)) { bildGesperrt(art); r.msg = null; } }
-    if (r.msg && K) lessonCorrection(r.msg);
-    else if (r.msg) { banner = { msg: r.msg, w: performance.now() }; say(r.msg[0]); $('cnt').textContent = 'Ansagen: ' + (log.length + 1); log.push({ t: Math.round(t), text: r.msg[0], kind: r.msg[1], code: sIdx[r.msg[0]] || 'TTS' }); }
-    n++; const now = performance.now(); if (now - tf > 2000) { $('fps').textContent = (n * 1000 / (now - tf)).toFixed(1) + ' Bilder/s'; n = 0; tf = now; }
-    if (!vid.srcObject && !echtzeit) { // Datei: nächstes Bild holen, am Ende Bericht
-      const nt = t + VIDEO_STEP;
+    if (r.msg && K) lessonCorrection(r.msg, r);
+    else if (r.msg) { banner = { msg: r.msg, w: performance.now() }; say(r.msg[0]); merkeAnsage({ t: Math.round(t), text: r.msg[0], kind: r.msg[1], code: sIdx[r.msg[0]] || 'TTS', ausloeser: r.msg[1] === 'info' ? 'Gang oder Pause' : 'Messwerte', werte: snap(r), sicherheit: r.rider?.conf ?? r.riderAlt?.conf ?? null }); $('cnt').textContent = 'Ansagen: ' + log.length; }
+    if (!live()) { // Datei: nächstes Bild holen, am Ende Bericht
+      const nt = t + VIDEO_STEP; messSek.n++;
       if (!isFinite(vid.duration) || nt >= vid.duration - 0.05) { stopSession(); break; }
       await seek(nt); $('cnt').textContent = 'Ansagen: ' + log.length + ' · Video ' + Math.round(nt) + ' / ' + Math.round(vid.duration) + ' s';
     }
     await new Promise(r => setTimeout(r, 0));
+    const d = (performance.now() - a) / 1000; if (d < 2) { if (live()) messSek.n++; messSek.m += d; } // längere Lücken (Anruf, Neustart) zählen nicht als langsam
   }
 }
+// Jede Ansage im Bericht: Uhrzeit, Satz, Auslöser, Messwerte, Sicherheit
+function merkeAnsage(e) {
+  const d = new Date(); log.push({ utc: d.toISOString(), uhrzeit: d.toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin' }), s: +jetztS().toFixed(1), satz: e.text, ausloeser: null, werte: null, sicherheit: null, ...e, sicherheit: e.sicherheit == null ? null : +(+e.sicherheit).toFixed(2) });
+}
+// ---------- Unterbrechung: Anruf, gesperrter Bildschirm, andere App ----------
+let ub = [], ubAuf = null;
+function unterbrochen(grund) {
+  if (!running || ubAuf) return; ubAuf = { s: +jetztS().toFixed(1), von_utc: new Date().toISOString(), w: Date.now(), grund, dauer_s: null, weiter: null }; ub.push(ubAuf); diagEreignis('Unterbrechung: ' + grund);
+  BP?.messPause(true, bildZeit()); if (K) { bildPause(); saveDraft(); }
+}
+function wiederDa() {
+  if (!running || !ubAuf || document.hidden) return; const u = ubAuf; ubAuf = null; u.dauer_s = +((Date.now() - u.w) / 1000).toFixed(1); delete u.w;
+  if (MT) { MT.pause = false; MT.seit = jetztS(); $('fps').textContent = fpsText; } BP?.messPause(false, bildZeit()); if (kam) { kam.neuW = kam.pruefW = performance.now(); kam.folge = 0; }
+  actx?.resume?.().catch(() => { }); wakeAn('nach Unterbrechung'); vid.play().catch(() => { }); hinweis('Weiter nach Unterbrechung (' + Math.round(u.dauer_s) + ' s)', 4000);
+  const st = vid.srcObject; if (st && kam && !kam.laeuft && (!kamLebt(st) || st.getVideoTracks()[0].muted)) kamNeu(kam); mikroPruefen();
+  const f0 = stats.frames, l = stats; setTimeout(() => { if (!running || stats !== l || ubAuf) return; const ton = !actx || actx.state === 'running', bild = !st || stats.frames > f0; u.weiter = ton && bild ? 'ja' : [ton ? '' : 'Ton', bild ? '' : 'Bild'].filter(Boolean).join(' und ') + ' erst nach Antippen'; if (u.weiter !== 'ja') hinweis('Bitte einmal auf den Bildschirm tippen: ' + (ton ? 'Kamera' : 'Ton') + ' läuft nicht', Infinity); }, 8000);
+}
+addEventListener('pointerdown', () => { if (!running) return; if (actx && actx.state !== 'running') actx.resume().then(() => hinweis('')).catch(() => { }); if (vid.srcObject && vid.paused) vid.play().then(() => hinweis('')).catch(() => { }); });
+// Aufnahme: Mikro nach einem Anruf beendet -> neu öffnen
+async function mikroPruefen() { const A = rec; if (!A || !A.mix || !mikro || mikro.getAudioTracks()[0]?.readyState === 'live') return; try { mikro = A.mikro = await handyMikro(); try { A.quelle?.disconnect(); } catch { } A.quelle = actx.createMediaStreamSource(mikro); A.quelle.connect(A.mix); if (A.pegel) A.quelle.connect(A.pegel); A.merke('Mikro neu geöffnet'); } catch (e) { A.merke('Mikro nach Unterbrechung nicht verfügbar (' + (e.name || e) + ')'); } }
 // ---------- Lernmodus: Messwerte je Sekunde + Markierungen ----------
 // Messwerte der Gangerkennung je Sekunde (nur mit Häkchen auf der Startseite, für den Bericht)
 // Jede Sekunde eine Zeile; fehlen die Gangwerte, steht der Grund dabei (z. B. "zu wenig Bilder": Gang braucht mindestens 2,5 B/s)
 // v2.0.12: dazu Mittel der Bilder seit der letzten Zeile: Konfidenz Pferd/Reiter (0–1, null = nicht gefunden), Boxgröße Pferd als Anteil der Bildhöhe/-breite, Bilder mit Paar/alle
-// v2.0.14 (neue Regel): pl, pg, pt = Bandleistung (halber Trabtakt, Galoppsprung, Trabtakt), asp_sd = Box-Form-Schwankung, f = Gipfel, zittern_ms = Streuung der Bildabstände in dieser Sekunde, bps = Bilder/s im 6-s-Fenster
-const MW_FELDER = GANG_REL.AN ? ['s', 'pl', 'pg', 'pt', 'asp_sd', 'sprung', 'f', 'schwelle', 'gang_roh', 'gang_geglaettet', 'bps', 'zittern_ms', 'grund', 'pferd_conf', 'reiter_conf', 'box_h', 'box_b', 'paar_bilder', 'pose_bilder', 'box_neu_bilder', 'ms_pferd', 'ms_reiterin', 'ms_kopf', 'tempo', 'tempo_quer', 'tempo_tiefe', 'tempo_stufe', 'tempo_grund', 'kamera_dreh', 'drehrate', 'hand', 'hand_roh', 'hand_kam', 'hand_blick', 'hand_quer', 'reiterin_sicher_bilder', 'reiterin_grund', 'ms_beine', 'bein_bilder', 'bein_hz', 'bein_klar', 'bein_stimme', 'bein_bps', 'tempo5', 'tempo5_quer', 'tempo5_tiefe', 'reiterin_hz', 'reiterin_klar', 'gang_grund', 'gang_alte_regel', 'stufe']
-  : ['s', 'asp_f', 'asp_sd', 'hip_f', 'head_f', 'gang_roh', 'gang_geglaettet', 'bps', 'grund', 'pferd_conf', 'reiter_conf', 'box_h', 'box_b', 'paar_bilder'];
+const MW_FELDER = ['s', 'gang', 'gang_grund', 'bps', 'zittern_ms', 'grund', 'pferd_conf', 'reiter_conf', 'box_h', 'box_b', 'bilder', 'paar_bilder', 'reiterin_laeufe', 'reiterin_sicher', 'reiterin_grund', 'ms_pferd_beine_kopf', 'ms_reiterin', 'ms_kontrolle', 'tempo5', 'tempo5_quer', 'tempo5_tiefe', 'bein_hz', 'bein_klar', 'bein_stimme', 'bein_bps', 'hand', 'kamera_dreh', 'drehrate', 'nase', 'blick', 'oberkoerper', 'handhoehe', 'fuss', 'handunruhe', 'seitlich_sicher', 'messtakt_stufe', 'ellbogen', 'zuegel_zupfen', 'takt_spanne_hz', 'takt_gleich', 'schieflage', 'neigung', 'gross_seitlich'];
 let mwOn = false, mw = [], mwT = [], mwA = null;
-const mwAcc = () => ({ n: 0, nB: 0, nS: 0, cp: [], cr: [], bh: [], bw: [], nSi: 0, nBe: 0, gr: {}, dreh: [] });
+const mwAcc = () => ({ n: 0, nB: 0, nR: 0, nSi: 0, cp: [], cr: [], bh: [], bw: [], gr: {}, dreh: [] });
 const mwMittel = a => a.length ? +(a.reduce((s, x) => s + x, 0) / a.length).toFixed(3) : null;
 function messwerte(r) {
   if (!mwOn || (K && K.paused)) return;
   mwT.push(r.t); while (mwT.length && mwT[0] <= r.t - 4) mwT.shift();
-  const A = mwA ||= mwAcc(); A.n++; if (r.hb && r.rider) A.nB++; if (r.segFrisch) A.nS++; if (r.beinLauf) A.nBe++;
+  const A = mwA ||= mwAcc(); A.n++; if (r.hb && r.paar) A.nB++; if (r.reiterinLauf) { A.nR++; if (r.rider) A.nSi++; else if (r.reiterinGrund) A.gr[r.reiterinGrund] = (A.gr[r.reiterinGrund] || 0) + 1; }
   if (r.hb) { if (r.hconf != null) A.cp.push(r.hconf); if (vid.videoHeight) { A.bh.push((r.hb[3] - r.hb[1]) / vid.videoHeight); A.bw.push((r.hb[2] - r.hb[0]) / vid.videoWidth); } }
-  if (r.rider?.conf != null) A.cr.push(r.rider.conf);
-  if (r.reiterinSicher) A.nSi++; else if (r.reiterinGrund && r.hb) A.gr[r.reiterinGrund] = (A.gr[r.reiterinGrund] || 0) + 1; if (r.dreh != null) A.dreh.push(r.dreh);
+  if (r.rider?.conf != null) A.cr.push(r.rider.conf); if (r.dreh != null) A.dreh.push(r.dreh);
   const s = Math.floor(K ? planT() : r.t); if (s < 0 || (mw.length && s <= mw[mw.length - 1][0])) return;
-  for (let x = mw.length ? mw[mw.length - 1][0] + 1 : s; x < s; x++) mw.push(MW_FELDER.map((f, i) => i === 0 ? x : f === 'grund' ? 'keine Auswertung' : null));
-  const w = coach.gw, z = v => v === undefined || v === null ? null : +v.toFixed(3), bps = +(mwT.length / 4).toFixed(1);
-  const grund = w ? null : bps < 2.5 ? 'zu wenig Bilder' : !r.hb ? 'kein Pferd' : !r.rider ? 'kein Reiter' : 'Gang noch nicht berechnet';
-  const a = mwA; mwA = null;
-  if (GANG_REL.AN) { const zs = bz ? sdOf(bz.sek) : null; if (bz) bz.sek = [];
-    mw.push([s, z(w?.pl), z(w?.pg), z(w?.pt), z(w?.sd_asp), z(w?.sprung), w?.f ?? null, w?.schwelle ?? null, r.gaitRaw || null, r.gait || null, w?.bps ?? bps, zs == null ? null : Math.round(zs * 1000), r.gangGrund || (w ? null : grund), mwMittel(a.cp), mwMittel(a.cr), mwMittel(a.bh), mwMittel(a.bw), a.nB + '/' + a.n, a.n, a.nS, ...msMittel(), z(r.bew?.tempo), z(r.bew?.quer), z(r.bew?.tiefe), r.bew?.tempo_stufe ?? null, r.bew?.tempo_grund ?? null, z(r.bew?.kam), mwMittel(a.dreh), r.bew?.hand ?? null, r.bew?.hand_roh ?? null, r.bew?.hand_kam ?? null, r.bew?.hand_blick ?? null, r.bew?.hand_quer ?? null, a.nSi + '/' + a.n, Object.entries(a.gr).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null, msBeine, a.nBe, r.bein?.hz ?? null, r.bein?.klar ?? null, r.bein?.stimme ?? null, r.bein?.bps ?? null, r.g2?.tempo ?? null, r.g2?.quer ?? null, r.g2?.tiefe ?? null, r.g2?.rhz ?? null, r.g2?.rklar ?? null, r.g2?.warum ?? null, r.gangAlt ?? null, coach.stufe.name]); return; }
-  mw.push([s, z(w?.asp_f), z(w?.asp_sd), z(w?.hip_f), z(w?.head_f), r.gaitRaw || null, r.gait || null, bps, grund, mwMittel(a.cp), mwMittel(a.cr), mwMittel(a.bh), mwMittel(a.bw), a.nB + '/' + a.n]);
+  for (let x = mw.length ? mw[mw.length - 1][0] + 1 : s; x < s; x++) mw.push(MW_FELDER.map((f, i) => i === 0 ? x : f === 'grund' ? pauseSek.has(x) ? 'Messpause' : 'keine Auswertung' : null));
+  const z = v => v === undefined || v === null ? null : +v.toFixed(3), m = r.m || {}, g = r.g2 || {}, b = r.bein || {}, tk = coach.sitz?.takt(r.gait), zs = bz ? sdOf(bz.sek) : null; if (bz) bz.sek = []; mwA = null;
+  mw.push([s, r.gait || null, g.warum ?? null, g.bps ?? null, zs == null ? null : Math.round(zs * 1000), !r.hb ? 'kein Pferd' : !r.paar ? 'kein Reiter' : null, mwMittel(A.cp), mwMittel(A.cr), mwMittel(A.bh), mwMittel(A.bw), A.n, A.nB, A.nR, A.nSi, Object.entries(A.gr).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null, zmMittel(msSek, 'eins'), zmMittel(msSek, 'reiterin'), zmMittel(msSek, 'pferd'), g.tempo ?? null, g.quer ?? null, g.tiefe ?? null, b.hz ?? null, b.klar ?? null, b.stimme ?? null, b.bps ?? null, r.bew?.hand ?? null, z(r.bew?.kam), mwMittel(A.dreh), z(m.ang), z(m.gaze), z(m.lean), z(m.hand), z(m.heel), z(m.wjit), coach.sitz?.sicher ?? null, MT?.stufe ?? null, z(m.elbow), z(m.flick), tk?.spanne ?? null, tk ? (tk.gleich ? 'gleichmäßig' : tk.ungleich ? 'ungleichmäßig' : 'unklar') : null, coach.sitz?.schief ?? null, z(lagLetzt?.neigung), grossSeitlich(r.hb, vid.videoWidth, vid.videoHeight) ? 1 : 0]); msSek = {};
 }
-const msMittel = () => { const be = msSek.beine; msBeine = be.length ? Math.round(be.reduce((x, y) => x + y, 0) / be.length) : null; const o = ['pferd', 'reiterin', 'kopf'].map(k => { const a = msSek[k]; return a.length ? Math.round(a.reduce((x, y) => x + y, 0) / a.length) : null; }); msSek = { pferd: [], reiterin: [], kopf: [], beine: [] }; return o; };
 const mwData = () => mwOn ? { messwerte_felder: MW_FELDER, messwerte_je_s: mw } : {};
 let learnOn = false, learn = { samples: [], marks: [] }, lastSampleT = -9;
 const snap = r => { const m = r.m || {}, o = { t: +r.t.toFixed(1), gait: r.gait || null }; for (const k of ['ang', 'hy', 'ny', 'gaze', 'lean', 'hand', 'heel', 'elbow', 'wsd', 'wjit', 'angsd', 'flick']) o[k] = m[k] === null || m[k] === undefined ? null : +(+m[k]).toFixed(3); return o; };
@@ -518,8 +527,8 @@ function draw(r) {
     ctx.beginPath(); ctx.moveTo(...top); ctx.lineTo(...ext); ctx.stroke();
     ctx.lineWidth = lw; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.moveTo(...top); ctx.lineTo(top[0], ext[1]); ctx.stroke();
   }
-  if (r.rider) {
-    const k = r.rider.kp, c = r.rider.kc, sd = c[5] + c[11] >= c[6] + c[12] ? 0 : 1;
+  const rd = r.rider || r.riderAlt; if (rd) {
+    const k = rd.kp, c = rd.kc, sd = c[5] + c[11] >= c[6] + c[12] ? 0 : 1;
     ctx.lineWidth = lw * 1.5; ctx.strokeStyle = '#3ce07a';
     for (let [a, b] of [[3, 5], [5, 7], [7, 9], [5, 11], [11, 13], [13, 15]]) { a += sd; b += sd; if (c[a] > .4 && c[b] > .4) { ctx.beginPath(); ctx.moveTo(...P(...k[a])); ctx.lineTo(...P(...k[b])); ctx.stroke(); } }
   }
@@ -533,7 +542,7 @@ function showBanner() {
 const FMT = { ang: [v => (v > 0 ? '+' : '') + v.toFixed(0) + '°', v => v < -16], gaze: [v => v.toFixed(0) + '°', v => v > 27], lean: [v => (v > 0 ? '+' : '') + v.toFixed(0) + '°', v => v > 6 || v < -8], hand: [v => v.toFixed(2), v => v > 0.16], elbow: [v => v.toFixed(0) + '°', v => v > 146], heel: [v => v.toFixed(2), v => v > 0.36] };
 const gangText = r => r?.gait || (r?.schneller ? 'schneller als Schritt' : 'unsicher');
 function panel(r) {
-  $('gait').textContent = 'Gangart: ' + gangText(r) + ' · ' + (r.bew?.hand === 'links' ? 'linke Hand' : r.bew?.hand === 'rechts' ? 'rechte Hand' : 'Hand unsicher') + (r.hb && !r.reiterinSicher ? ' · Reiterin nicht sicher' : '');
+  $('gait').textContent = 'Gangart: ' + gangText(r) + ' · ' + (r.bew?.hand === 'links' ? 'linke Hand' : r.bew?.hand === 'rechts' ? 'rechte Hand' : 'Hand unsicher') + (r.hb && !r.paar ? ' · Reiterin nicht sicher' : '');
   for (const k in FMT) { const el = $('m-' + k), v = r.m?.[k]; if (v === null || v === undefined) { el.textContent = '–'; el.className = 'v'; } else { el.textContent = FMT[k][0](v); el.className = 'v ' + (FMT[k][1](v) ? 'bad' : 'ok'); } }
 }
 
@@ -560,6 +569,10 @@ function diagEreignis(text) { if (diag && running) diag.ereignisse.push({ s: dia
 function diagTick() {
   if (!diag || !running) return;
   const w = performance.now(), dt = (w - diag.letzt) / 1000, spaet = dt > 1.5; diag.letzt = w;
+  if (spaet && dt > 3 && !document.hidden && !ubAuf) { unterbrochen('Seite stand ' + Math.round(dt) + ' s'); ubAuf.w -= 1000 * dt; wiederDa(); }
+  if (hg?.offen.size && !document.hidden) { hg.haengt += Math.min(dt, 1.5); if (hg.haengt > 8) hg.ab('Rechenteil antwortet nicht'); } // Absturz ohne Fehlermeldung
+  if (!document.hidden && actx && actx.state !== 'running') actx.resume().catch(() => { });
+  schiefMelden(); taktSekunde(Math.min(dt, 2)); const L = rec?.lauf; if (L && rec.art !== 'nur ton' && !rec.pausiert && rec.sliceOk && L.sek.length >= 6 && L.sek.slice(-6).every(x => !x.daten) && w - (diag.recW || -1e9) > 20000) { diag.recW = w; rec.neustart('keine Daten seit 6 s'); }
   const a = rec?.letzte || null, erk = +(diag.erk / dt).toFixed(1); diag.erk = 0;
   diag.rows.push([Math.floor((w - diag.p0) / 1000), erk, a ? a.aufnahme_bps ?? a.gemalt_bps : null, a ? a.kbit_s : null, document.visibilityState, wakeZustand(), document.hidden || spaet ? 'ja' : 'nein', BP ? (BP.echtPaar ? 1 : 0) : null, a ? a.teil : null]);
   if (wakeZustand() === 'aus' && !document.hidden && w - (diag.wakeW || 0) > 10000) { diag.wakeW = w; wakeAn('erneut'); }
@@ -594,8 +607,10 @@ function stopSession() {
   running = false; vfcStop(); speechSynthesis.cancel(); unlocked = false; diagStop(); try { wake?.release(); } catch { } wake = null;
   const isL = !!K, HK = isL ? 'rc21_lek_hist' : 'rc21_u_hist', LK = isL ? 'rc21_lek_last' : 'rc21_u_last';
   if (isL) { clearInterval(K.timer); clearInterval(K.saveTimer); K.endPT = planT(); if (K.ende !== 'fertig') stopSound(); btStop(); }
+  if (minute) { taktSekunde(0); minuteZu(); minute = null; } if (ubAuf) { ubAuf.dauer_s = +((Date.now() - ubAuf.w) / 1000).toFixed(1); delete ubAuf.w; ubAuf = null; }
+  if (isL && K.plan.offen_ab_s != null) { const e = K.lek.segs.at(-1), x = Math.round(Math.max(e.start_s, K.endPT)); e.ende_s = K.lek.end = x; if (K.phasen) K.phasen.at(-1).bis_s = x; } // "bis Stopp"
   const live = !!vid.srcObject, vZeit = vid.currentTime;
-  freigabe = freigeben(); // Kamera, Mikro und Videoelement sofort frei (Recorder hat sein Ende schon bekommen)
+  rechenteilZu(); leinwaendeFrei(); freigabe = { ...freigeben(), rechenteil: 'beendet', leinwaende: 'freigegeben' }; // Kamera, Mikro und Videoelement sofort frei (Recorder hat sein Ende schon bekommen)
   const a = stats.ang, mins = (isL ? Math.max(0, K.endPT) / 60 : !live && isFinite(vZeit) ? vZeit / 60 : (Date.now() - stats.start) / 60000).toFixed(1);
   const behind = a.length ? Math.round(100 * a.filter(v => v < -5).length / a.length) : null;
   const med = a.length ? [...a].sort((x, y) => x - y)[a.length >> 1].toFixed(0) : '–';
@@ -617,14 +632,15 @@ function stopSession() {
   if (+mins >= 0.5) { hist.push(sum); hist = hist.slice(-30); try { localStorage.setItem(HK, JSON.stringify(hist)); } catch { } }
   const trend = (n, o, better) => o === null || o === undefined || n === null ? '' : n === o ? ' (=)' : ((better === 'up' ? n > o : n < o) ? ' (↑ besser als letztes Mal: ' + o + ')' : ' (↓ letztes Mal: ' + o + ')');
   rows.unshift(['Gesamtpunkte', score === null ? '–' : score + ' / 100' + trend(score, prev?.score, 'up')]);
-  rows.push(['Schrittpausen nach Arbeit', stats.walks], ['Längste Arbeitsphase ohne Pause', Math.round(stats.maxWork / 60 * 10) / 10 + ' min'], ['Quelle', src], ['Technik', VERSION + ' · ' + backend + ' · ' + ort.env.wasm.numThreads + ' Thread(s) · ' + (stats.frames && !/^–/.test($('fps').textContent) ? $('fps').textContent : '– Bilder/s')]);
+  rows.push(['Schrittpausen nach Arbeit', stats.walks], ['Längste Arbeitsphase ohne Pause', Math.round(stats.maxWork / 60 * 10) / 10 + ' min'], ['Quelle', src], ['Technik', VERSION + ' · ' + THREADS + ' Thread(s) · zuletzt ' + (stats.frames ? fpsText : '– Bilder/s')]);
   { const z = bzBericht(); if (z) rows.push(['Bildzeit', Object.keys(z.quelle).join('/') + ' · Abstand Ø ' + z.abstand_mittel_ms + ' ms (' + z.bps_aus_abstand + ' B/s) · Zittern ' + z.zittern_sd_ms + ' ms · p95 ' + z.abstand_p95_ms + ' ms' + (z.versatz_uhr_bild_ms ? ' · Bild→Erkennung Ø ' + z.versatz_uhr_bild_ms.mittel + ' ms' : '')]); }
   if (isL) rows.unshift(...lessonRows());
   if (kamLog.length) rows.push(['Kamera öffnen', kamLog.map(x => x.schritt + (x.ok ? ' ✓' : ' ✗' + (x.fehler ? ' ' + x.fehler : ''))).join(' · ')]);
   rows.push(['Freigabe nach Stopp', freigabe.spuren_beendet + ' Spuren beendet, offen danach ' + freigabe.offen_danach]);
   rows.push(...bRows, ...diagRows());
   if (ueb.length) rows.push(['Übergänge (Test, sicher erkannt)', Object.entries(ueb.filter(u => u.sicher).reduce((o, u) => (o[u.art] = (o[u.art] || 0) + 1, o), {})).map(([k, v]) => k + ' ' + v + '×').join(' · ') || '–']);
-  if (wahl?.log.length) rows.push(['Stufe', wahl.name + ' · Wechsel: ' + wahl.log.map(l => 'bei ' + mmss(l.s) + ' ' + l.nach + ' (' + l.bps + ' B/s)').join('; ')]);
+  if (MT) rows.push(['Messtakt', MT.name() + (MT.log.length ? ' · Wärmeschutz: ' + MT.log.map(l => 'bei ' + mmss(l.s) + ' ' + l.nach + ' (' + l.bps + ' B/s)').join('; ') : ' · Wärmeschutz nicht nötig')]);
+  if (ub.length) rows.push(['Unterbrechungen', ub.map(u => 'bei ' + mmss(u.s) + ', ' + Math.round(u.dauer_s ?? 0) + ' s (' + u.grund + ')' + (u.weiter && u.weiter !== 'ja' ? ', ' + u.weiter : '')).join('; ')]);
   if (kam?.ereignisse.length) rows.push(['Kamerabild eingefroren', kam.ereignisse.length + '× · Neustarts ' + kam.neustarts]);
   const behindRow = rows.find(r => r[0] === 'Anteil hinter der Senkrechten'); if (behindRow && behind !== null) behindRow[1] += trend(behind, prev?.behind, 'down');
   $('rep').innerHTML = '<table>' + rows.map(r => `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('') + '</table>' +
@@ -633,25 +649,42 @@ function stopSession() {
     '<h3>Anteil der Zeit mit Fehler je Bereich</h3><table>' + Object.entries(share).map(([c, v]) => `<tr><td>${CAT[c][0]}</td><td>${v} %${trend(v, prev?.share?.[c], 'down')}</td></tr>`).join('') + '</table>' +
     '<h3>Häufigste Korrekturen</h3><table>' + Object.entries(cnt).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<tr><td>${k}</td><td>${v}×</td></tr>`).join('') + '</table>' +
     '<h3>Verlauf (letzte Einheiten)</h3><table><tr><td>Datum</td><td>Punkte · hinter Senkr. · Min</td></tr>' + hist.slice(-8).reverse().map(h => `<tr><td>${h.d} (${h.src || 'Live'})${h.rating ? ' ★' + h.rating : ''}</td><td>${h.score ?? '–'} · ${h.behind ?? '–'} % · ${h.mins}</td></tr>`).join('') + '</table>' +
-    (isL ? lessonHtml() : '<h3>Alle Ansagen</h3><table>' + log.map(l => `<tr><td>${l.code ? l.code + ' · ' : ''}${l.text}</td><td>${l.t} s</td></tr>`).join('') + '</table>');
-  $('rep').insertAdjacentHTML('beforeend', (A ? '<div id="rep-auf"></div>' : '') + '<h3>War es hilfreich für die Reiterin?</h3><div id="rate" style="display:flex;gap:8px;flex-wrap:wrap">' + [1, 2, 3, 4, 5].map(n => `<button data-n="${n}">${n}</button>`).join('') + '</div><div id="rate-info" style="color:#9a958b;margin-top:6px">1 = gar nicht, 5 = sehr</div>');
+    (isL ? lessonHtml() : '<h3>Alle Ansagen</h3><table>' + log.map(l => `<tr><td>${l.code ? l.code + ' · ' : ''}${l.text}</td><td>${l.t} s</td></tr>`).join('') + '</table>') + minutenHtml();
+  $('rep').insertAdjacentHTML('beforeend', themenHtml() + (A ? '<div id="rep-auf"></div>' : '') + '<h3>War es hilfreich für die Reiterin?</h3><div id="rate" style="display:flex;gap:8px;flex-wrap:wrap">' + [1, 2, 3, 4, 5].map(n => `<button data-n="${n}">${n}</button>`).join('') + '</div><div id="rate-info" style="color:#9a958b;margin-top:6px">1 = gar nicht, 5 = sehr</div>');
   lastSum = sum; lastHist = hist;
   $('rate').onclick = e => { const n = +e.target.dataset?.n; if (!n) return; sum.rating = n; try { localStorage.setItem(HK, JSON.stringify(hist)); } catch { } $('rate-info').textContent = 'Gespeichert: ' + n + ' von 5'; };
   const cur = { version: VERSION, summary: sum, bericht: $('rep').innerText, ansagen: log, lernmodus: learn, ...mwData(), ...zusatz(), ...bRep, sent: false }; lastData = cur; rec = null;
   if (isL) { cur.lektion = lessonData(); cur.fertig = true; }
   // Speicher voll: ohne Lernmodus-Daten versuchen, sonst alten Eintrag entfernen (nie einen alten Bericht weiterreichen)
   store(LK, cur);
-  $('rec-box').innerHTML = '';
+  $('rec-box').innerHTML = ''; diktatStart(cur, A);
   if (A) { // Aufnahme fertig schreiben, dann Endstand in den Bericht
     // Teilen-Knopf sofort sichtbar (groß, oben im Bericht); aktiv, sobald die Dateien bereitliegen
     $('rec-box').innerHTML = '<p class="rb-t">Aufnahme wird gesichert …</p><div class="rb-b"><button class="main rb-s" disabled>Einheit senden</button></div>';
     aFertig.catch(e => A.merke(e.message)).then(async () => {
       mikroZu(); cur.aufnahme = A.info(); teilHtml(cur.aufnahme); cur.bericht = $('rep').innerText; store(LK, cur); await A.bericht(cur, true);
-      if (lastData === cur) einheitBox($('rec-box'), { kopf: A.kopf, teile: benennen(await A.dateien(), A.kennung), json: () => { cur.bericht = $('rep').innerText || cur.bericht; return cur; }, naechste: zurStart });
+      paket.kopf = A.kopf; paket.video = await A.dateien(); paket.bereit = true; if (lastData === cur) paketZeigen(cur);
     });
-  } else einheitBox($('rec-box'), { kopf: null, teile: [], json: () => { cur.bericht = $('rep').innerText || cur.bericht; return cur; }, naechste: zurStart });
+  } else { paket.bereit = true; paketZeigen(cur); }
   $('dl-info').textContent = 'Einheit ist auf dem Handy gesichert. Bitte jetzt senden.';
   $('report').style.display = 'block'; try { scrollTo(0, 0); } catch { } $('panel').hidden = true; $('bar').hidden = true; $('lmbar').hidden = true; $('lpanel').hidden = true; $('lbar').hidden = true; $('cd').hidden = true; document.body.classList.remove('lek');
+}
+const minutenHtml = () => minuten.length ? '<h3>Geschwindigkeit je Minute</h3><table><tr><td>Minute</td><td>B/s · ms je Bild (Pferd / Reiterin / Kontrolle) · Pause</td></tr>' + minuten.map(m => `<tr><td>${m.minute}</td><td>${m.bps ?? '–'} · ${m.ms_je_bild ?? '–'} (${m.ms_pferd_beine_kopf ?? '–'} / ${m.ms_reiterin ?? '–'} / ${m.ms_kontrolle ?? '–'}) · ${m.pause_s} s</td></tr>`).join('') + '</table>' : '';
+const themenZaehlen = () => log.reduce((o, l) => { if (l.thema) { const k = (l.kind === 'p' ? 'Lob ' : '') + (SCHWERPUNKTE[l.thema] || { gang: 'Gang' }[l.thema] || l.thema); o[k] = (o[k] || 0) + 1; } return o; }, {});
+const themenHtml = () => { const t = Object.entries(themenZaehlen()); return t.length ? '<h3>Themen der Ansagen</h3><p>' + t.sort((a, b) => b[1] - a[1]).map(([k, n]) => k + ' ' + n + '×').join(', ') + '</p>' : ''; };
+// ---------- Rückmeldung sprechen ----------
+// Die Tonaufnahme liegt neben Bericht und Video im Browser und geht nur über "Einheit senden" hinaus.
+let paket = { kopf: null, video: [], ton: null, bereit: false }, rm = null;
+function paketZeigen(cur) { if (!paket.bereit) return; einheitBox($('rec-box'), { kopf: paket.kopf, teile: benennen([...paket.video, ...(paket.ton ? [paket.ton] : [])], einheit.kennung), json: () => { cur.bericht = $('rep').innerText || cur.bericht; return cur; }, naechste: zurStart }); }
+function diktatStart(cur, A) {
+  paket = { kopf: null, video: [], ton: null, bereit: false }; const p = paket; rm?.zu();
+  rm = new Rueckmeldung({ el: $('diktat'), actx, gum, tonArt, fertig: async x => {
+    const id = A?.id ?? Date.parse(einheit.start_utc), teil = { id, nr: 900, art: 'rueckmeldung', start_utc_ms: x.start_ms, ende_utc_ms: x.start_ms + Math.round(1000 * x.dauer_s), dauer_s: x.dauer_s, groesse_bytes: x.blob.size, typ: x.typ, blob: x.blob }; p.ton = teil;
+    cur.rueckmeldung = { datei: benennen([teil], einheit.kennung)[0].name, start_utc: new Date(x.start_ms).toISOString(), dauer_s: x.dauer_s, mikro: x.mikro, gewechselt: x.gewechselt, pegel_max: x.pegel_max };
+    p.kopf ||= A ? A.kopf : { id, start_utc: einheit.start_utc, kennung: einheit.kennung, version: VERSION, reiter: OPT.reiter, lektion_id: cur.lektion_id, status: 'fertig', geteilt: false }; p.kopf.bericht = cur; store(cur.lektion ? 'rc21_lek_last' : 'rc21_u_last', cur);
+    try { await teilSpeichern(teil); await kopfSpeichern(p.kopf); } catch (e) { hinweis('Rückmeldung nur bis zum Schließen der Seite gesichert: ' + (e.message || e)); }
+    if (lastData === cur) paketZeigen(cur);
+  } });
 }
 // Einheit senden (Bericht + alle Videos zusammen) / Aufnahme löschen. Dateien liegen schon bereit, damit das Teilen-Fenster direkt im Fingertipp aufgeht (iOS)
 const mb = b => (b / 1e6).toFixed(b < 1e7 ? 1 : 0) + ' MB';
@@ -661,8 +694,8 @@ const uhrzeit = ms => { const d = new Date(ms), heute = d.toDateString() === new
 // naechste: v2.0.14 nach einer Einheit großer Knopf "Nächste Einheit" (löscht die Aufnahme vom Handy, zurück zur Startseite) statt "Aufnahme löschen"
 function einheitBox(el, { kopf, teile, json, immerLoeschen, fertig, naechste }) {
   el.innerHTML = '<p class="rb-t"></p><div class="rb-b"><button class="main rb-s">Einheit senden</button><button class="rb-l">Aufnahme löschen</button></div><div class="rb-f rb-b" hidden><button class="rb-ja">Ja, noch einmal senden</button><button class="rb-nein">Nein</button></div><div class="rb-e"></div>' + (naechste ? '<div class="rb-b"><button class="rb-n">Nächste Einheit</button></div>' : '');
-  const q = c => el.querySelector(c), text = t => q('.rb-t').textContent = t, files = teile.map(alsDatei), n = files.length;
-  const inhalt = 'Bericht' + (n ? ' + ' + n + (n === 1 ? ' Video, ' : ' Videos, ') + mb(files.reduce((s, f) => s + f.size, 0)) : ' (ohne Video)');
+  const q = c => el.querySelector(c), text = t => q('.rb-t').textContent = t, files = teile.map(alsDatei), n = files.length, nT = teile.filter(t => t.art === 'rueckmeldung').length, nV = n - nT;
+  const inhalt = 'Bericht' + (nV ? ' + ' + nV + (nV === 1 ? ' Video' : ' Videos') : '') + (nT ? ' + Rückmeldung' : '') + (n ? ', ' + mb(files.reduce((s, f) => s + f.size, 0)) : ' (ohne Video)');
   const zeiten = () => (kopf || json()).gesendet || [], letzte = () => zeiten().slice(-1)[0];
   const zeig = () => {
     const g = letzte(); if (g && el.id === 'rec-box') $('dl-info').textContent = ''; q('.rb-f').hidden = true; q('.rb-s').textContent = g ? 'Erneut senden' : 'Einheit senden'; q('.rb-s').classList.toggle('main', !g);
@@ -757,15 +790,16 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const mmss = x => { x = Math.max(0, Math.round(x)); return Math.floor(x / 60) + ':' + String(x % 60).padStart(2, '0'); };
 const durOf = code => bufs[KZ[code]]?.duration ?? 0.9 + (K?.plan?.sprechtexte?.[code]?.length || 20) * 0.07;
 function planT() { if (!K || !K.startPerf) return -1; return ((K.paused ? K.pauseAt : performance.now()) - K.startPerf - K.pausedMs) / 1000; }
-const KIND = { fest: 'info', hilfe: 'info', lob: 'p', korrektur: 'c', pause: 'info', nachfrage: 'info' };
-function noteLesson(e) {
+const KIND = { fest: 'info', hilfe: 'info', lob: 'p', korrektur: 'c', pause: 'info', nachfrage: 'info', gang: 'info' };
+const AUSLOESER = { fest: 'Plan', hilfe: 'Plan (Hilfe)', lob: 'Plan (Lob)', nachfrage: 'Plan wartet', pause: 'Bild fehlt oder Pause' };
+function noteLesson(e, info = null) {
   banner = { msg: [e.text, KIND[e.kind]], w: performance.now() }; showBanner();
-  log.push({ t: Math.round(e.s), text: e.text, kind: KIND[e.kind], code: e.code, art: e.kind });
+  merkeAnsage({ t: Math.round(e.s), text: e.text, kind: KIND[e.kind], code: e.code, art: e.kind, ausloeser: AUSLOESER[e.kind] ?? null, ...(info || {}) }); if (e.kind === 'fest' && GANG_KOMMANDO.includes(e.code) && MT) { const p = MT.pause; MT.kommando(jetztS()); if (p) taktWechsel(); } // nach einem Gang-Kommando messen, Pause später
   $('l-cnt').textContent = 'Ansagen: ' + K.lek.log.filter(x => x.kind !== 'pause').length + ' · zuletzt: ' + e.text;
 }
-async function startLesson(file, kennung, ohneSperre = false) {
+async function startLesson(file, kennung, ohneSperre = false, rs = null) { // rs = { frei_min, lektion_min }: Reitstunde
   K = null; await checkUnsaved();
-  let plan; try { plan = await (await fetch('./' + file, { cache: 'no-cache' })).json(); } catch (e) { status('Plan nicht geladen: ' + e.message); btStop(); return; }
+  let plan; try { plan = await (await fetch('./' + file, { cache: 'no-cache' })).json(); } catch (e) { status('Plan nicht geladen: ' + e.message); btStop(); return; } if (rs) plan = reitstunde(plan, rs);
   status('Lade Ansagen …'); await soundsReady;
   wakeAn('start');
   let cam = false; haken = { video: $('rec').checked, messwerte: $('mw').checked }; freigabe = null;
@@ -773,17 +807,17 @@ async function startLesson(file, kennung, ohneSperre = false) {
   catch (e) { cam = false; if (!kamLog.some(x => !x.ok)) kamEintrag('Kamera', false, e); }
   if (!cam) { mikroZu(); alleSpurenZu(); vid.srcObject = null; } // ohne Kamera: auch kein Mikro
   K = { file, kennung, plan, lek: new Lektion(plan, durOf, { darf: bildDarf }), cam, paused: false, pausedMs: 0, pauseAt: 0, startPerf: 0, startUTC: null, gang: [], lastSec: -1, lastFrameW: 0, ende: null };
-  K.phasen = phasenAus(K.lek); K.wSek = -1; K.reagiert = $('reagiert').checked && cam && !ohneSperre ? new Reaktion(K.lek) : null; K.rT = null;
-  coach = new Coach({ ...FREQ.normal, maxPerMin: plan.regeln?.korrekturen_pro_min_max ?? 3, freiMaxPerMin: plan.regeln?.frei_max_pro_min ?? 5, lesson: true, cats: LESSON_CATS,
+  K.phasen = phasenAus(K.lek); K.wSek = -1; K.rs = rs; K.reagiert = $('reagiert').checked && cam && !ohneSperre && !rs ? new Reaktion(K.lek) : null; K.rT = null;
+  coach = new Coach({ ...FREQ.normal, maxPerMin: plan.regeln?.korrekturen_pro_min_max ?? 3, freiMaxPerMin: plan.regeln?.frei_max_pro_min ?? 5, lesson: true, cats: LESSON_CATS, ...(rs ? { sitz: () => K && K.startPerf > 0 && !K.paused ? { schwerpunkt: schwerpunkt(plan, planT()), frei: K.lek.frei(planT()), darf: art => bildDarf(art === 'gang' ? 'info' : art) && K.lek.canPlay(planT(), 3, art) } : null } : {}),
     frei: () => !!K && K.startPerf > 0 && K.lek.frei(planT()), gate: (art = 'korrektur') => !!K && !K.paused && K.startPerf > 0 && K.lek.canCorrect(planT(), 2.5, art) });
   resetStats(); log = []; bildWeg();
   document.body.classList.add('lek'); $('start').style.display = 'none'; $('report').style.display = 'none'; $('lpanel').hidden = false; $('lbar').hidden = false; $('panel').hidden = true; $('bar').hidden = true; $('lmbar').hidden = true;
   $('l-cam').textContent = cam ? 'Kamera: an' : 'Kamera: aus (nur Ton)'; $('l-cnt').textContent = 'Ansagen: 0';
-  $('pause').disabled = true; $('weiter').disabled = true;
+  $('pause').disabled = true; $('weiter').disabled = true; $('ende').textContent = rs ? 'Stopp & Bericht' : 'Stunde beenden';
   // Countdown 5 s
   $('cd').hidden = false; for (let i = 5; i > 0; i--) { $('cd').textContent = i; await sleep(1000); } $('cd').hidden = true;
-  running = true; t0 = performance.now(); echtzeit = false; bzStart(); zmStart(); diagStart();
-  last = null; banner = null; kamStart(); starteAufnahme(cam, kennung); einheitSetzen(kennung);
+  running = true; t0 = performance.now(); echtzeit = false; bzStart(); diagStart(); minute = neueMinute();
+  last = null; banner = null; kamStart(); starteAufnahme(cam, kennung); einheitSetzen(kennung); starttonSpielen();
   const k = K, meins = () => running && K === k;
   // Startprüfung: die Planuhr beginnt erst, wenn Pferd und Reiter erkannt sind. Kurztest zu Fuß und Lektion ohne Kamera beginnen sofort.
   k.wartet = cam && !ohneSperre;
@@ -791,7 +825,7 @@ async function startLesson(file, kennung, ohneSperre = false) {
     const frist = setTimeout(() => { if (meins() && !BP) { bildAus('Erkennung nicht geladen'); k.wartet = false; } }, 60000);
     ready.then(() => {
       clearTimeout(frist); if (!meins()) return;
-      if (!seg && !hg) { bildAus('Erkennung nicht geladen'); k.wartet = false; return; }
+      if (!hg) { bildAus('Erkennung nicht geladen'); k.wartet = false; return; }
       if (!k.ohneBild) bildStart(ohneSperre); k.wartet = false;
       loop().catch(e => { if (meins()) bildAus('Erkennung ausgefallen (' + (e.message || e) + ')'); });
     });
@@ -813,6 +847,8 @@ function lessonTick() {
   if (!K || !running) return;
   if (!K.startPerf && !K.wartet && bildOk()) lessonBegin();
   if (!K.startPerf) { showLesson(0); $('l-phase').textContent = BP ? 'Warte auf Pferd und Reiter' : 'Erkennung lädt …'; return; }
+  { const w = performance.now(), d = (K.paused ? K.pauseAt : w) - (K.tickW ?? w); K.tickW = w; if (d > 2000) K.pausedMs += d; } // Seite stand still: Planuhr nicht weiterlaufen lassen
+  if (ubAuf) { showLesson(planT()); return; } // Anruf, Sperre, andere App: Lektion hält an
   if (K.paused && K.pauseArt === 'bild' && bildOk()) pauseEnde();
   if (!K.paused && BP && !BP.nurAnzeige && BP.zustand === 'weg' && (anh || !K.lek.frei(planT()))) bildPause(); // Wechsel von "frei" ins Training ohne Bild
   const t = planT();
@@ -840,19 +876,19 @@ function showLesson(t) {
   const i = K.lek.info(t);
   $('l-phase').textContent = K.paused ? (K.pauseArt === 'bild' ? 'Lektion pausiert' : 'PAUSE') + (K.resuming ? ' · weiter in 3 s' : '') : i.phase + (K.reagiert?.w ? ' · wartet auf ' + [K.reagiert.w.gang, { rechts: 'rechte Hand', links: 'linke Hand' }[K.reagiert.w.hand]].filter(Boolean).join(', ') : '');
   $('l-gang').textContent = i.gang + (i.hand ? ' · Hand ' + i.hand : '');
-  $('l-rest').textContent = 'Rest ' + mmss(i.rest) + ' (Stunde ' + mmss(i.total) + ')';
+  if (K.plan.offen_ab_s != null) { const P = K.plan, o = t >= P.offen_ab_s; $('l-gang').textContent = (i.gang === 'frei' ? 'Schwerpunkt ' : i.gang + ' · Schwerpunkt ') + SCHWERPUNKTE[schwerpunkt(P, t)]; $('l-rest').textContent = o ? 'seit ' + mmss(t - P.offen_ab_s) + ', bis Stopp' : 'Rest ' + mmss(i.rest); } else $('l-rest').textContent = 'Rest ' + mmss(i.rest) + ' (Stunde ' + mmss(i.total) + ')';
   $('l-next').textContent = i.next ? 'Nächste in ' + mmss(i.next.in) + ': ' + i.next.text : 'Nächste: –';
   $('l-erk').textContent = 'Erkannter Gang: ' + (K.cam ? gangText(last) : '– (ohne Kamera)');
   if (!K.paused) showBanner();
 }
 // Korrektur (und im Abschnitt "frei" auch Lob) aus der Kamera: nur, wenn der Plan sie gerade zulässt
-function lessonCorrection(msg) {
+function lessonCorrection(msg, r) {
   if (!K.startPerf || K.paused) return;
-  const t = planT(), art = msg[1] === 'c' ? 'korrektur' : msg[1] === 'p' && K.lek.frei(t) ? 'lob' : null; if (!art) return;
+  const t = planT(), art = msg[1] === 'c' ? 'korrektur' : msg[1] === 'p' && (K.rs || K.lek.frei(t)) ? 'lob' : msg[1] === 'info' && K.rs && K.lek.frei(t) ? 'gang' : null; if (!art) return;
   const n = sIdx[msg[0]], d = bufs[n]?.duration ?? 0.9 + msg[0].length * 0.07;
   if (!K.lek.offer(t, msg[0], d, n || 'TTS', art)) return; // TTS = keine Tondatei, Sprachausgabe des Handys
   if (playBuf(n) === null) tts(msg[0]);
-  noteLesson(K.lek.log[K.lek.log.length - 1]);
+  if (K.rs) coach.sitz.gesagt(msg, r.t); noteLesson(K.lek.log[K.lek.log.length - 1], msg[2] || { ausloeser: 'Messwerte', werte: snap(r), sicherheit: r.rider?.conf ?? r.riderAlt?.conf ?? null });
 }
 function pauseLesson() {
   if (!K || !K.startPerf || (K.paused && K.pauseArt !== 'bild')) return;
@@ -874,7 +910,7 @@ function endLesson() { if (!K || !running) return; if (!confirm('Stunde wirklich
 function lessonData() {
   const p = K.plan, t = K.endPT ?? planT(), ok = K.gang.filter(g => g[1] && g[2]), hit = ok.filter(g => g[1] === g[2]).length;
   const an = K.lek.log.filter(e => e.kind !== 'pause').map(e => e.s).sort((a, b) => a - b); let mx = 0; for (let i = 0; i < an.length; i++) { let n = 0; for (let j = i; j < an.length && an[j] < an[i] + 60; j++) n++; mx = Math.max(mx, n); }
-  return { kennung: K.kennung, plan: p.name, plan_datei: K.file, plan_stand: p.stand, version: VERSION, start_utc: K.startUTC, ende: K.ende || 'läuft', plan_zeit_s: Math.round(Math.max(0, t)), kamera: K.cam, ...(K.ohneBild ? { ohne_bilderkennung: K.ohneBild } : {}),
+  return { kennung: K.kennung, plan: p.name, plan_datei: K.file, plan_stand: p.stand, ...(K.rs ? { reitstunde: K.rs, schwerpunkte: p.schwerpunkte } : {}), version: VERSION, start_utc: K.startUTC, ende: K.ende || 'läuft', plan_zeit_s: Math.round(Math.max(0, t)), kamera: K.cam, ...(K.ohneBild ? { ohne_bilderkennung: K.ohneBild } : {}),
     segmente: p.segmente.map(s => ({ id: s.id, start_s: s.start_s, ende_s: s.ende_s, gang: s.gang, hand: s.hand, phase: s.phase, ...(K.phasen ? { teil: s.typ === 'frei' ? 'frei' : 'training' } : {}) })),
     ansagen: K.lek.log.map(e => ({ s: +e.s.toFixed(1), code: e.code, art: e.kind, text: e.text, dauer_s: +e.dur.toFixed(2), ...(K.phasen ? { teil: K.lek.teil(Math.min(e.t + 0.5, K.lek.end - 0.01)) } : {}), ...(e.quelle ? { quelle: e.quelle } : {}) })),
     ...(K.phasen ? { phasen: phasenBericht() } : {}),
@@ -898,7 +934,7 @@ function phasenBericht() {
     const ts = an.map(e => e.s).sort((a, b) => a - b); let mx = 0; for (let i = 0; i < ts.length; i++) { let c = 0; for (let j = i; j < ts.length && ts[j] < ts[i] + 60; j++) c++; mx = Math.max(mx, c); }
     const gs = K.gang.filter(g => g[0] >= p.von_s && g[0] < p.bis_s), gang = {}; for (const g of gs) { const k = g[2] || 'unsicher'; gang[k] = (gang[k] || 0) + 1; }
     const ok = gs.filter(g => g[2] && g[1] && g[1] !== 'frei');
-    return { nr: p.nr, teil: p.teil, von_s: p.von_s, bis_s: p.bis_s, ansagen: an.length, feste: n('fest'), hilfen: n('hilfe'), korrekturen: n('korrektur'), lob: n('lob'), max_ansagen_60s: mx,
+    return { nr: p.nr, teil: p.teil, von_s: p.von_s, bis_s: p.bis_s, ansagen: an.length, feste: n('fest'), hilfen: n('hilfe'), korrekturen: n('korrektur'), lob: n('lob'), gang_ansagen: n('gang'), max_ansagen_60s: mx,
       gang_s: gang, gang_passt_prozent: p.teil === 'training' && ok.length ? Math.round(100 * ok.filter(g => g[1] === g[2]).length / ok.length) : null,
       zeit_s: p.zeit_s, geprueft_s: p.geprueft_s, paar_s: p.paar_s, paar_prozent: p.geprueft_s ? Math.round(100 * p.paar_s / p.geprueft_s) : null, pause_s: p.pause_s };
   });
@@ -934,14 +970,15 @@ for (const [id, label] of [['lm-ok', 'korrekt'], ['lm-push', 'drückt raus'], ['
 $('mute').onclick = () => { muted = !muted; $('mute').textContent = muted ? 'Ton aus' : 'Ton an'; if (muted) speechSynthesis.cancel(); };
 $('freq').onchange = () => Object.assign(coach.opt, FREQ[$('freq').value]);
 $('test').onclick = () => { unlock(); speak('Hand vor, Nase raus.'); };
-document.addEventListener('visibilitychange', () => { diagEreignis(document.visibilityState); if (document.hidden) { if (K && running) saveDraft(); rec?.anhalten(); return; } if (actx) actx.resume(); rec?.fortsetzen(); if (running) wakeAn('sichtbar'); });
+document.addEventListener('visibilitychange', () => { diagEreignis(document.visibilityState); if (document.hidden) { unterbrochen('Seite nicht sichtbar'); rec?.anhalten(); return; } if (actx) actx.resume(); rec?.fortsetzen(); wiederDa(); if (running) wakeAn('sichtbar'); });
+$('go-rs').onclick = () => { unlock(true); drehFreigabe(); btStart(); wakeAn('tipp'); optSpeichern(); startLesson('reitstunde.json', 'reitstunde', false, { frei_min: +(Q.get('frei') ?? OPT.frei_min), lektion_min: +(Q.get('lek') ?? OPT.lektion_min) }).catch(e => { btStop(); status('Fehler: ' + e.message); }); };
 $('go-lek').onclick = () => { unlock(true); drehFreigabe(); btStart(); wakeAn('tipp'); startLesson(lektion().datei, lektion().id).catch(e => { btStop(); status('Fehler: ' + e.message); }); };
 $('go-kurz').onclick = () => { unlock(true); drehFreigabe(); btStart(); startLesson('lektion_kurz.json', 'lektion1-kurz', true).catch(e => { btStop(); status('Fehler: ' + e.message); }); };
 $('pause').onclick = pauseLesson; $('weiter').onclick = resumeLesson; $('ende').onclick = endLesson;
-function zurStart() { K = null; lastData = null; $('rec-box').innerHTML = ''; $('report').style.display = 'none'; $('start').style.display = 'grid'; status('Bereit.'); try { scrollTo(0, 0); } catch { } zeigeFunde(); }
+function zurStart() { rm?.zu(); rm = null; K = null; lastData = null; $('rec-box').innerHTML = ''; $('report').style.display = 'none'; $('start').style.display = 'grid'; erkennungNeu(); try { scrollTo(0, 0); } catch { } zeigeFunde(); }
 $('again').onclick = zurStart;
-$('mw').onchange = $('kz').onchange = $('beine').onchange = $('reagiert').onchange = optSpeichern;
-$('rec').onchange = () => { optSpeichern(); erkennungNeu(); };
+$('mw').onchange = $('kz').onchange = $('reagiert').onchange = $('rs-frei').onchange = $('rs-lek').onchange = optSpeichern;
+$('rec').onchange = () => $('rec-warm').hidden = !$('rec').checked;
 // Lektionen: neue Lektion = JSON-Datei + Eintrag in lektionen.json
 let LEKTIONEN = [{ id: 'lektion1', name: 'Lektion 1', datei: 'lektion.json', dauer_min: 26 }];
 const lektion = () => LEKTIONEN.find(l => l.id === $('lek-wahl').value) || LEKTIONEN[0];
@@ -952,4 +989,4 @@ function zeigeLektionen() {
 zeigeLektionen();
 fetch('./lektionen.json', { cache: 'no-cache' }).then(r => r.json()).then(l => { if (Array.isArray(l) && l.length) { LEKTIONEN = l; zeigeLektionen(); } }).catch(() => { });
 zeigeFunde();
-window.__state = () => ({ stufe: wahl?.name, ueb, g2: last?.g2, reagiert: K?.reagiert && { w: K.reagiert.w, log: K.reagiert.log }, cam: K ? K.cam : !!vid.srcObject, spuren: offeneSpuren().length, kamLog, haken, freigabe, recFps: rec?.fps ?? null, diag: diag && diagBericht(), mw, rec: rec && { stufe: rec.stufe, letzte: rec.letzte, neustarts: rec.neustarts, pausiert: rec.pausiert, senken: g => rec.senken(g) }, anh, bild: BP && { z: BP.zustand, ampel: BP.ampel(), text: BP.text(), ...bildBericht() }, paused: !!K?.paused, hin: $('bildhinweis').hidden ? null : $('bildhinweis').innerText, kam: kam && kamBericht(), auf: rec?.info(), hg: !!hg, running, bt: !!btOsc, t: planT(), lek: K?.lek?.log, log, frames: stats?.frames, horse: stats?.horse, fps: $('fps').textContent, gait: last?.gait, ang: last?.m?.ang });
+window.__state = () => ({ takt: MT && { stufe: MT.stufe, pause: MT.pause, ...taktBericht() }, minuten, ub, startton, sitz: coach.sitz && { L: coach.sitz.L, sicher: coach.sitz.sicher }, kontrolle: coach.kontrolle, ueb, g2: last?.g2, reagiert: K?.reagiert && { w: K.reagiert.w, log: K.reagiert.log }, cam: K ? K.cam : !!vid.srcObject, spuren: offeneSpuren().length, kamLog, haken, freigabe, recFps: rec?.fps ?? null, diag: diag && diagBericht(), mw, rec: rec && { stufe: rec.stufe, letzte: rec.letzte, neustarts: rec.neustarts, pausiert: rec.pausiert, senken: g => rec.senken(g) }, anh, bild: BP && { z: BP.zustand, ampel: BP.ampel(), text: BP.text(), ...bildBericht() }, paused: !!K?.paused, hin: $('bildhinweis').hidden ? null : $('bildhinweis').innerText, kam: kam && kamBericht(), auf: rec?.info(), hg: !!hg, running, bt: !!btOsc, t: planT(), lek: K?.lek?.log, log, frames: stats?.frames, horse: stats?.horse, fps: $('fps').textContent, gait: last?.gait, ang: last?.m?.ang });

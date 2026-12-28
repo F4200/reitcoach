@@ -25,6 +25,7 @@ async function tx(store, mode, f) {
 }
 const bereich = id => IDBKeyRange.bound([id, 0], [id, 1e9]);
 export const kopfSpeichern = k => tx('kopf', 'readwrite', s => s.put(k));
+export const teilSpeichern = t => tx('teile', 'readwrite', s => s.put(t)); // v2.2.0: gesprochene Rückmeldung (nr 900)
 export const teileLaden = id => tx('teile', 'readonly', s => s.getAll(bereich(id)));
 export async function loeschen(id) { await tx('teile', 'readwrite', s => s.delete(bereich(id))); await tx('kopf', 'readwrite', s => s.delete(id)); }
 // Gesicherte Aufnahmen (neueste zuerst); leere Köpfe ohne Teilstück werden aufgeräumt
@@ -44,7 +45,7 @@ const VIDEO_TYP = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4', 'video
 const TON_TYP = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'];
 // Dateinamen: reitcoach_<Einheit>_<Start UTC>_Teil-x-von-n.mp4, Bericht mit gleichem Anfang
 export const einheitName = (kennung, id) => 'reitcoach_' + kennung + '_' + new Date(id).toISOString().slice(0, 16).replace(/[T:]/g, '-');
-export const benennen = (teile, kennung) => teile.map((t, i) => ({ ...t, name: einheitName(kennung, t.id) + '_Teil-' + (i + 1) + '-von-' + teile.length + '.' + endung(t.typ) }));
+export const benennen = (teile, kennung) => { const n = teile.filter(t => t.art !== 'rueckmeldung').length; let i = 0; return teile.map(t => ({ ...t, name: einheitName(kennung, t.id) + (t.art === 'rueckmeldung' ? '_Rueckmeldung' : '_Teil-' + (++i) + '-von-' + n) + '.' + endung(t.typ) })); };
 const endung = m => m.startsWith('video/mp4') ? 'mp4' : m.startsWith('audio/mp4') ? 'm4a' : 'webm';
 
 export class Aufnahme {

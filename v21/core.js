@@ -139,7 +139,9 @@ export const VERFOLGUNG = {
 
 // ---------- v2.1: Modelle, eine Einstellung je Aufgabe (austauschbar) ----------
 // art: wie die Ausgabe gelesen wird (yolox | simcc | rtmins). Pfade relativ zu v21/.
+// v2.2.0: Die App lädt nur eins, reiterin und pferd (Kontrolle). kopf und beine braucht nur noch der alte Geschwindigkeitstest.
 export const MODELLE = {
+  eins: { datei: 'modelle/pferd_rtmdet_ins_tiny_192.onnx', art: 'rtmins', S: 192, MIN: 0.3 }, // Rahmen, Beine und Kopfhaltung in einem Lauf
   pferd: { datei: 'modelle/pferd_yolox_tiny_256.onnx', art: 'yolox', S: 256, MIN: 0.3 },
   reiterin: { datei: 'modelle/reiterin_rtmpose_t_aic.onnx', art: 'simcc', W: 192, H: 256, KC_FAKTOR: 2 }, // Sicherheit x2 = Skala der App (Schwelle 0,4), geprüft im Modellvergleich
   kopf: { datei: 'modelle/kopf_rtmdet_ins_tiny_320.onnx', art: 'rtmins', S: 320, MIN: 0.3, ALLE_S: 1 }, // Umriss für die Kopfhaltung, 1x je Sekunde
@@ -165,24 +167,43 @@ export const BEINE = {
   FENSTER_S: 5, MIN_DA: 0.7, // Takt aus den letzten 5 s, mindestens 70 % davon mit Messung
 };
 
-// ---------- v2.1.2: Stufen für jedes iPhone: allein die laufend gemessene Geschwindigkeit entscheidet, nie das Modell ----------
-export const STUFEN = {
-  MAX_BPS: 12,          // nie schneller, damit das Handy kühl bleibt
-  voll: { name: 'voll', KOPF: 1, SEG_PLUS: 0, BEINE: true },
-  sparsam: { name: 'sparsam', KOPF: 3, SEG_PLUS: 1, BEINE: true }, // Kopfhaltung nur alle 3 s, Pferderahmen jedes 4. Bild
-  minimal: { name: 'minimal', KOPF: 3, SEG_PLUS: 1, BEINE: false }, // ohne Beine
-  FOLGE: ['voll', 'sparsam', 'minimal'],
-  FENSTER_S: 10, RUNTER: { voll: 8, sparsam: 6 }, // Mittel über 10 s mit Beinen darunter: eine Stufe tiefer
-  RAUF: { sparsam: 9.5, minimal: 10 }, RAUF_NACH_S: 60, // darüber und so lange auf der Stufe: eine Stufe höher (nach Rückfall doppelt so lange warten)
+// ---------- v2.2.0: Weg A, Last wie auf der Testseite ----------
+export const WEG = {
+  MAX_BPS: 9,           // nie schneller
+  REITERIN_JEDES: 2,    // Körperpunkte jedes 2. Bild
+  KONTROLLE_S: 2,       // YOLOX prüft so oft, ob im Rahmen wirklich ein Pferd ist
+  ZWEIFEL_S: 0.3, ZWEIFEL_N: 3, KONTROLLE_IOU: 0.2, // nicht bestätigt: nach 0,3 s wieder prüfen, beim 3. Mal gilt es als falsch erkannt
+  KOPF_S: 1,            // Kopfhaltung aus demselben Umriss, 1x je s
+  PAAR_S: 0.5,          // so lange gilt die Reiterin in den Bildern ohne eigenen Lauf
+  LUECKE_S: 1,          // längere Lücke = Messpause: Pferd neu suchen, Gang halten
+  WARTEN_S: 3.5,        // nach der Pause so lange messen, bevor der Gang neu beurteilt wird (70 % des 5-s-Fensters, wie MIN_DA)
 };
-export class Stufenwahl {
-  constructor(name = 'voll') { this.name = name; this.seit = 0; this.R = []; this.warte = STUFEN.RAUF_NACH_S; this.log = []; this.hoch = false; }
-  // 1x je s: Bilder je s dieser Sekunde, liefen die Beine mit? -> Stufe
-  sekunde(t, bps, beine) {
-    const S = STUFEN, n = this.name, mitBein = S[n].BEINE; if (bps > 0 && (!mitBein || beine)) this.R.push(bps); if (this.R.length > S.FENSTER_S) this.R.shift(); if (this.R.length < S.FENSTER_S) return S[n];
-    const m = this.R.reduce((a, b) => a + b, 0) / this.R.length, i = S.FOLGE.indexOf(n), geh = (k, d) => { if (d > 0 && this.hoch && t - this.seit < 120) this.warte = Math.min(960, this.warte * 2); this.hoch = d < 0; this.name = S.FOLGE[k]; this.seit = t; this.R = []; this.log.push({ s: Math.round(t), von: n, nach: this.name, bps: +m.toFixed(1) }); };
-    if (m < (S.RUNTER[n] ?? 0)) geh(i + 1, 1); else if (i > 0 && m >= S.RAUF[n] && t - this.seit >= this.warte) geh(i - 1, -1); return S[this.name];
+// Messen und Pause im Wechsel, Schutz vor Wärme (nur Uhrzeit und gemessene B/s, ohne DOM)
+export const TAKT = {
+  STUFEN: [20, 10, 5], PAUSE_S: 5, // s messen je Stufe, dann Pause
+  KOMMANDO_S: 10,       // nach einem Gang-Kommando frühestens so viel später wieder Pause
+  FENSTER_S: 60, RUNTER: 6.5, // Mittel über 60 s darunter: eine Stufe kürzer messen
+  RAUF_S: 120, RAUF: 8, // 2 min darüber (beide Minuten): eine Stufe zurück
+};
+export class Messtakt {
+  constructor(t = 0) { this.stufe = 0; this.pause = false; this.seit = t; this.kommandoT = -99; this.stufeT = t; this.R = []; this.log = []; this.pausen = 0; }
+  // regelmäßig: -> true, solange Pause ist. darf = false hält die Messung an (z. B. Pferd wird gesucht)
+  tick(t, darf = true) {
+    if (this.pause) { if (t - this.seit >= TAKT.PAUSE_S) { this.pause = false; this.seit = t; } }
+    else if (darf && t - this.seit >= TAKT.STUFEN[this.stufe] && t - this.kommandoT >= TAKT.KOMMANDO_S) { this.pause = true; this.seit = t; this.pausen++; }
+    return this.pause;
   }
+  kommando(t) { this.kommandoT = t; if (this.pause) { this.pause = false; this.seit = t; } } // Kommando mitten in der Pause: sofort weiter messen
+  bps(t, von, bis) { let n = 0, m = 0; for (const x of this.R) if (x.t > t - von && x.t <= t - bis) { n += x.n; m += x.m; } return m > 0 ? n / m : null; }
+  // 1x je s: ausgewertete Bilder und Messzeit dieser Sekunde (Pausen zählen nicht)
+  sekunde(t, n, m) {
+    const T = TAKT; if (m > 0.2) this.R.push({ t, n, m }); while (this.R.length && this.R[0].t <= t - T.RAUF_S) this.R.shift();
+    const seit = t - this.stufeT, b = this.bps(t, T.FENSTER_S, 0), geh = d => { this.log.push({ s: Math.round(t), von: this.name(this.stufe), nach: this.name(this.stufe + d), bps: +b.toFixed(1) }); this.stufe += d; this.stufeT = t; this.R = []; };
+    if (b === null) return;
+    if (seit >= T.FENSTER_S && b < T.RUNTER && this.stufe < T.STUFEN.length - 1) geh(1);
+    else if (this.stufe > 0 && seit >= T.RAUF_S && b > T.RAUF && (this.bps(t, T.RAUF_S, T.FENSTER_S) ?? 0) > T.RAUF) geh(-1);
+  }
+  name(i = this.stufe) { return TAKT.STUFEN[i] + ' s messen, ' + TAKT.PAUSE_S + ' s Pause'; }
 }
 
 // ---------- Hilfen ----------
@@ -370,7 +391,7 @@ export const RULES = [
   ['lean', v => v > 6, ['Oberkörper aufrichten.', 'Mach dich groß, Schulterblätter zurück.', 'Ruhig sitzen bleiben, nicht vorbeugen.'], 'oberkoerper'],
   ['lean', v => v < -8, ['Nicht nach hinten lehnen, senkrecht sitzen.'], 'oberkoerper'],
   ['hand', v => v > 0.16, ['Hände tiefer.', 'Hände ruhig über dem Widerrist tragen.', 'Hand, Ellbogen, Maul: eine Linie.'], 'hand'],
-  ['wjit', v => v > 0.11, ['Hände ruhig halten.', 'Hände stehen lassen, nicht mitwackeln.', 'Hand ruhig, das Bein macht die Arbeit.'], 'handruhe'],
+  ['wjit', v => v > 0.11, ['Hände ruhig halten.', 'Hände stehen lassen, nicht mitwackeln.'], 'handruhe'],
   ['flick', v => v > 0.5, ['Zügel gleichmäßig dran lassen, nicht zupfen.'], 'zuegel'],
   ['elbow', v => v > 146, ['Ellbogen anwinkeln, locker an den Körper.', 'Arme nicht strecken, Ellbogen weich.', 'Ellbogen an die Hüfte, ganz locker.'], 'ellbogen'],
   ['heel', v => v > 0.36, ['Absatz unter die Hüfte, Bein zurück.', 'Bein lang, Absatz tief.', 'Bein ruhig dran lassen.'], 'bein'],
@@ -378,16 +399,12 @@ export const RULES = [
 export const PRAISE = ['Gut so!', 'Prima, so bleiben.', 'Sehr schön, Nase vorne.', 'Genau so, weiter.', 'Klasse, weiter so.', 'Schön, bleib so ruhig.'];
 const GAIT_SAY = {
   Schritt: ['Schritt. Zügel lang, locker lassen.', 'Schritt. Lob sie, Zügel hingeben.'],
-  Trab: ['Trab. Schön gleichmäßig.', 'Trab. Rhythmus finden, Hand ruhig.'],
-  Galopp: ['Galopp. Ruhig mitsitzen.', 'Galopp. Rhythmus halten, vorausschauen.'],
+  Trab: [], // v2.2.0: beide Sätze behaupten etwas über Takt oder Hand
+  Galopp: ['Galopp. Ruhig mitsitzen.'],
   Halt: ['Halt. Lob sie.'],
 };
 const DOWN_SAY = ['Gut durchpariert. Hand nachgeben.', 'Schöner Übergang, weich bleiben.'];
 const RANK = { Halt: 0, Schritt: 1, Trab: 2, Galopp: 3 };
-const TEMPO = {
-  Trab: { fast: ['Tempo ruhiger, Rhythmus halten.'], slow: ['Mehr vorwärts, treib sie fleißiger.', 'Mehr Schwung, Bein dran.'] },
-  Galopp: { fast: ['Galopp ruhiger, gleichmäßiger Rhythmus.'], slow: ['Mehr Galopp, frischer nach vorne.'] },
-};
 const pick = a => a[Math.floor(Math.random() * a.length)];
 
 // ---------- v2.1: Schwenk, Tempo und Hand ----------
@@ -542,7 +559,7 @@ export class Gang2 {
   constructor() { this.B = []; this.gang = null; this.gangT = null; this.w = null; }
   bild(r, frameW) {
     const p = r.rider || (/unsicher$/.test(r.reiterinGrund || '') ? r.riderRoh : null), y = p ? [[11, 12], [5, 6], [0, 1, 2, 3, 4]].map(ks => { let s = 0, c = 0; for (const k of ks) if (p.kc[k] > 0.3) { s += p.kp[k][1] * p.kc[k]; c += p.kc[k]; } return c ? s / c : null; }) : null;
-    this.W = frameW; this.B.push({ t: r.t, s: r.schwenk ? [r.schwenk.dx, r.schwenk.dy] : null, hb: r.segFrisch && r.hb ? r.hb : null, y });
+    this.W = frameW; this.B.push({ t: r.t, s: r.schwenk ? [r.schwenk.dx, r.schwenk.dy] : null, hb: r.segFrisch && r.hb ? r.hb : null, y, l: r.reiterinLauf !== false });
     while (this.B.length && this.B[0].t <= r.t - 13) this.B.shift(); // 5 s Fenster, Rest für Übergänge
   }
   // Kamerabewegung aufsummiert (Lücken bis 1 s gefüllt; am Ende der letzte Wert) und frische Rahmen im ruhenden Bild
@@ -558,12 +575,12 @@ export class Gang2 {
     return T < minS ? null : { tempo: Math.hypot(q, z) / T, quer: Math.abs(q) / T, tiefe: z / T };
   }
   reiterin(B, R, t) { // Hüfte, Schulter, Kopf gegen die Mitte des Pferderahmens: mittleres Spektrum
-    const G = GANG2, F = B.filter(b => b.t > t - G.FENSTER_S), bps = F.length > 1 ? Math.round(10 * (F.length - 1) / (F[F.length - 1].t - F[0].t)) / 10 : 0, o = { hz: null, klar: null, stimme: null, bps }; if (F.length < 8 || R.length < 2) return o;
-    const fs = Math.min(15, bps), P = [[], [], []]; let j = 0;
+    const G = GANG2, F = B.filter(b => b.t > t - G.FENSTER_S), rate = a => a.length > 1 ? Math.round(10 * (a.length - 1) / (a[a.length - 1].t - a[0].t)) / 10 : 0, bps = rate(F), rbps = rate(F.filter(b => b.l)), o = { hz: null, klar: null, stimme: null, bps }; if (F.length < 8 || R.length < 2) return o;
+    const fs = Math.min(15, rbps || bps), P = [[], [], []]; let j = 0;
     for (const b of F) { if (!b.y) continue; while (j < R.length - 2 && R[j + 1].t < b.t) j++; const u = R[j], v = R[j + 1]; if (b.t < u.t - 1e-6 || b.t > v.t + 1e-6 || v.t - u.t > G.RAHMEN_MAX_S) continue; const f = (b.t - u.t) / (v.t - u.t), my = u.cy * (1 - f) + v.cy * f + b.py; b.y.forEach((y, k) => { if (y !== null) P[k].push({ t: b.t, x: (y - my) / u.H }); }); }
     const L = P.map(p => taktSpek(p, t, G.FENSTER_S, G.MIN_DA, fs)).filter(Boolean); if (!L.length) return o;
     const S = L.map(l => l.reduce((s, x) => s + x[1], 0) || 1), e = taktSpitze(L[0].map(([f], i) => [f, L.reduce((s, l, k) => s + l[i][1] / S[k], 0) / L.length])); if (!e) return o;
-    o.hz = +e.hz.toFixed(2); o.klar = +e.klar.toFixed(2); if (bps >= G.TAKT_MIN_BPS && e.klar >= G.KLAR) o.stimme = e.hz >= G.REITERIN_GALOPP[0] - 1e-9 && e.hz <= G.REITERIN_GALOPP[1] + 1e-9 ? 'Galopp' : 'Trab'; return o;
+    o.hz = +e.hz.toFixed(2); o.klar = +e.klar.toFixed(2); if (rbps >= G.TAKT_MIN_BPS && e.klar >= G.KLAR) o.stimme = e.hz >= G.REITERIN_GALOPP[0] - 1e-9 && e.hz <= G.REITERIN_GALOPP[1] + 1e-9 ? 'Galopp' : 'Trab'; return o;
   }
   sekunde(t, bein) {
     const G = GANG2, { B, R } = this.spur(t, t - G.FENSTER_S - 2.5), T = Gang2.tempo(R, t - G.FENSTER_S, t, this.W, G.MIN_TEMPO_S), r = this.reiterin(B, R, t);
@@ -610,78 +627,144 @@ export class Uebergaenge {
   }
 }
 
+// ---------- v2.2.0: Sitzschulung für die Reitstunde ----------
+// Nur Korrektur, Lob und Hinweis zum Gang. Treiben, Antraben, Angaloppieren kommen nie von hier, nur aus dem Plan.
+// Ergebnis der Sitz-Prüfung (28.12.2026): Bein/Absatz, Ellbogen und Zügel zupfen werden nur noch gemessen, nie angesagt. Takt ebenso (siehe TAKTMASS).
+// Die Grenzen je Thema sind die aus RULES und bleiben, bis zwei Personen bewertet haben.
+export const NUR_BERICHT = ['bein', 'ellbogen', 'zuegel'], NUR_GROSS = ['blick', 'hand', 'handruhe', 'kopf'];
+export const SITZ = {
+  FENSTER_S: 5, MIN_N: 8,     // Messungen der Reiterin in den letzten 5 s
+  SICHER: 0.7,                // so viel davon muss sicher und seitlich sein, sonst keine Korrektur
+  SEITLICH: 1.15,             // Breite zu Höhe des Pferderahmens, darunter ist der Winkel nicht messbar
+  GROSS: 80 / 270, GROSS_SEITE: [1.25, 2.4], // "großes Pferd von der Seite" wie im Versuch vom 27.12. (Teil 6): Rahmenhöhe zu Bildhöhe, Breite zu Höhe, ganz im Bild
+  SCHIEF_MAX: 2, SCHIEF_S: 5, // Grad: steht das Handy schiefer (oder fehlt der Lagesensor), wird der Oberkörper nicht angesagt
+  FEHLER: 0.7,                // so viele Messungen und der mittlere Wert müssen den Fehler zeigen
+  GUT_S: 10,                  // Lob erst, wenn der Oberkörper so lange gut ist
+  ABSTAND_S: 12, SCHWERPUNKT_S: 30, NEBEN_S: 180, GANG_S: 120, LOB_S: 45, BESSER_S: 60, // Mindestabstände
+  THEMEN: {
+    oberkoerper: { k: 'lean', fehler: v => v > 6 || v < -8, gut: v => v >= -6 && v <= 4, satz: v => v > 0 ? ['Oberkörper aufrichten.', 'Mach dich groß, Schulterblätter zurück.', 'Ruhig sitzen bleiben, nicht vorbeugen.'] : ['Nicht nach hinten lehnen, senkrecht sitzen.'] },
+    blick: { k: 'gaze', gross: true, fehler: v => v > 20, gut: v => v <= 14, satz: () => ['Blick hoch!', 'Schau nach vorne, zwischen den Ohren durch.', 'Schau voraus, plan deine Linie.', 'Vorausschauen, nicht aufs Pferd gucken.'] },
+    hand: { k: 'hand', gross: true, fehler: v => v > 0.16, gut: v => v <= 0.12, satz: () => ['Hände tiefer.', 'Hände ruhig über dem Widerrist tragen.', 'Hand, Ellbogen, Maul: eine Linie.'] },
+    handruhe: { k: 'wjit', gross: true, mittel: true, fehler: v => v > 0.11, satz: () => ['Hände ruhig halten.', 'Hände stehen lassen, nicht mitwackeln.'] },
+    kopf: { k: 'ang', gross: true, mittel: true, fehler: v => v < -16, satz: () => ['Hand vor, Nase raus.', 'Gib nach, lass sie vorne raus.', 'Zügel etwas länger, Hals lang machen.', 'Hals lang, lass sie sich dehnen.'] },
+  },
+  LOB: ['Gut so!', 'Prima, so bleiben.', 'Genau so, weiter.', 'Klasse, weiter so.', 'Schön, bleib so ruhig.'], BESSER: 'Jetzt ist es schon viel besser.',
+  // Nur Sätze, die nichts über Takt oder Zügel behaupten. Für "Trab" gibt es keinen solchen Satz.
+  GANG: { Schritt: ['Schritt. Zügel lang, locker lassen.', 'Schritt. Lob sie, Zügel hingeben.'], Galopp: ['Galopp. Ruhig mitsitzen.'], Halt: ['Halt. Lob sie.'], ab: ['Schöner Übergang, weich bleiben.'] },
+};
+export const grossSeitlich = (b, W, H) => { if (!b || !W || !H) return false; const w = b[2] - b[0], h = b[3] - b[1], r = 4 / 480 * W; return h / H >= SITZ.GROSS && w / h >= SITZ.GROSS_SEITE[0] && w / h <= SITZ.GROSS_SEITE[1] && b[0] > r && b[2] < W - r && b[3] < H - r; };
+// Schieflage in Grad aus der Schwerkraft [x, y, z] (Achsen des Handys): Abweichung vom nächsten Viertel, also hoch und quer gleich. neigung = Kamera nach oben oder unten
+export const schieflage = g => { const n = Math.hypot(...g); if (!n) return null; const a = Math.atan2(g[1], g[0]) * 180 / Math.PI; return { schief: a - 90 * Math.round(a / 90), neigung: Math.asin(Math.max(-1, Math.min(1, g[2] / n))) * 180 / Math.PI }; };
+// Takt: Beintakt (Hz, 1x je s aus 5 s) über bis zu 20 s im selben Gang. Festgelegt am 28.12.2026 VOR der Prüfung:
+// Ein 5-s-Fenster trennt Takte erst ab 1/5 s = 0,2 Hz. "Ungleichmäßig" heißt deshalb: Spanne über 0,3 Hz (das 1,5-Fache),
+// also etwa 12 % im Trab (2,5 Hz) und 19 % im Galopp (1,6 Hz). "Gleichmäßig" heißt: höchstens 0,15 Hz. Dazwischen keine Aussage.
+// NUR IM BERICHT: Die eigene Prüfung trennt nicht sicher genug (zwei Messungen desselben Ritts urteilen nur in 79 % gleich, nur 3 ungleichmäßige Stellen).
+export const TAKTMASS = { FENSTER_S: 20, MIN_N: 8, MIN_S: 8, UNGLEICH_HZ: 0.3, GLEICH_HZ: 0.15, LOB_N: 12, GAENGE: ['Trab', 'Galopp'] };
+const GANG_SICHER = ['Tempo', 'Beine', 'Reiterin', 'Beine, langsam'];
+export class Sitz {
+  constructor() { this.M = []; this.G = []; this.T = []; this.zuletzt = {}; this.letzte = -99; this.gutSeit = {}; this.n = {}; this.korr = null; this.vor = null; this.wechsel = null; this.sek = -99; }
+  // jedes Bild: Messungen der Reiterin sammeln. 1x je s: -> höchstens ein Vorschlag [Satz, 'c'|'p'|'info', Angaben]
+  // o = { schwerpunkt, frei, darf(art) }; der Vorschlag zählt erst mit gesagt()
+  step(r, o, W, H) {
+    const S = SITZ, t = r.t; if (r.schief != null) { this.G.push([t, r.schief]); this.hatLage = true; } while (this.G.length && this.G[0][0] <= t - S.SCHIEF_S) this.G.shift();
+    if (r.reiterinLauf) { const h = r.hb; this.M.push({ t, gross: grossSeitlich(h, W, H), ok: !!r.rider && !r.zweifel && (h[2] - h[0]) / (h[3] - h[1]) >= S.SEITLICH, conf: r.rider?.conf ?? 0, lean: r.lean, gaze: r.gaze, hand: r.hand }); }
+    while (this.M.length && this.M[0].t <= t - S.FENSTER_S) this.M.shift();
+    if (t - this.sek < 1) return null; const neu = r.bewNeu && t - r.messAb >= WEG.WARTEN_S; this.sek = t; const g = r.gait, w = r.g2?.warum, gs = !!g && GANG_SICHER.includes(w);
+    // Gangwechsel und Takt
+    if (g !== this.vor) { if (this.vor && g) this.wechsel = { t, von: this.vor, nach: g }; if (g) this.vor = g; this.T = []; }
+    if (neu && w === 'Beine' && r.bein?.stimme === g && (g === 'Galopp' || r.bein.hz >= 2)) this.T.push({ t, hz: r.bein.hz, klar: r.bein.klar }); while (this.T.length && this.T[0].t <= t - TAKTMASS.FENSTER_S) this.T.shift();
+    const lage = this.lage(r), n = this.M.length, sicher = n >= S.MIN_N ? this.M.filter(m => m.ok).length / n : 0; this.sicher = +sicher.toFixed(2); this.L = lage;
+    for (const k in S.THEMEN) { if (lage[k]?.gut) this.gutSeit[k] ??= t; else this.gutSeit[k] = null; }
+    if (t - this.letzte < S.ABSTAND_S || sicher < S.SICHER || !gs || !o) return null; // unsichere Erkennung: keine Korrektur, kein Lob
+    const her = k => t - (this.zuletzt[k] ?? -999), P = o.schwerpunkt, V = [], ang = (thema, ausloeser, werte) => ({ thema, schwerpunkt: P, ausloeser, werte, sicherheit: this.sicher, gang: g });
+    const fehler = k => { const T = S.THEMEN[k], l = lage[k]; if (l?.fehler && her(k) >= (k === P ? S.SCHWERPUNKT_S : S.NEBEN_S)) { const a = T.satz(l.wert); V.push([a[(this.n[k] || 0) % a.length], 'c', ang(k, 'Fehler in ' + Math.round(100 * l.anteil) + ' % der Messungen', { [T.k]: l.wert, messungen: l.n, ...(k === 'oberkoerper' ? { schieflage: this.schief } : {}) })]); } };
+    fehler(P);
+    if (this.korr && t - this.korr.t <= S.BESSER_S && t - this.korr.t >= S.ABSTAND_S && lage[this.korr.k]?.gut && t - this.gutSeit[this.korr.k] >= 5 && her('besser') >= S.LOB_S) V.push([S.BESSER, 'p', ang(this.korr.k, 'nach der Korrektur besser', { [S.THEMEN[this.korr.k].k]: lage[this.korr.k].wert }), 'besser']);
+    if (o.frei && this.wechsel && t - this.wechsel.t >= 3 && t - this.wechsel.t <= 15 && this.wechsel.nach === g && her('gang') >= S.GANG_S) { const a = RANK[g] < RANK[this.wechsel.von] && g !== 'Schritt' ? S.GANG.ab : S.GANG[g]; if (a) V.push([a[(this.n.gang || 0) % a.length], 'info', ang('gang', 'Wechsel ' + this.wechsel.von + ' zu ' + g, { tempo: r.g2.tempo, bein_hz: r.bein?.hz ?? null })]); }
+    for (const k in S.THEMEN) if (k !== P) fehler(k);
+    if (her('lob') >= S.LOB_S && !V.some(v => v[1] === 'c')) {
+      const nah = [...Object.keys(S.THEMEN)].some(k => lage[k]?.fehler);
+      if (!nah && this.gutSeit[P] && t - this.gutSeit[P] >= S.GUT_S) V.push([S.LOB[(this.n.lob || 0) % S.LOB.length], 'p', ang(P, 'Schwerpunkt seit ' + Math.round(t - this.gutSeit[P]) + ' s gut', { [S.THEMEN[P].k]: lage[P].wert })]);
+    }
+    const da = {}, art = { c: 'korrektur', p: 'lob', info: 'gang' }; return V.find(v => da[v[1]] ??= !o.darf || o.darf(art[v[1]])) || null;
+  }
+  // steht das Handy gerade? Mittel der letzten 5 s höchstens 2 Grad schief und ruhig; ohne Lagesensor: nein
+  gerade() { const a = this.G.map(x => x[1]).sort((x, y) => x - y), n = a.length; this.schief = n ? +median(a).toFixed(1) : null; return n >= 5 && Math.abs(this.schief) <= SITZ.SCHIEF_MAX && a[Math.round(0.9 * (n - 1))] - a[Math.round(0.1 * (n - 1))] <= 2 * SITZ.SCHIEF_MAX; }
+  // je Thema: mittlerer Wert, Anteil fehlerhafter Messungen, Fehler ja/nein
+  lage(r) {
+    const o = {}; for (const [k, T] of Object.entries(SITZ.THEMEN)) {
+      const M = this.M.filter(m => m.ok && (!T.gross || m.gross)); if (T.gross && M.length < SITZ.SICHER * this.M.length) continue; // kleines Pferd oder nicht von der Seite
+      if (k === 'oberkoerper' && !this.gerade()) continue;
+      if (T.mittel) { const v = r.m?.[T.k]; if (v != null && M.length >= SITZ.MIN_N) o[k] = { wert: +v.toFixed(T.k === 'ang' ? 1 : 3), anteil: T.fehler(v) ? 1 : 0, n: M.length, fehler: T.fehler(v) }; continue; }
+      const a = M.filter(m => m[T.k] !== undefined).map(m => m[T.k]); if (a.length < SITZ.MIN_N) continue; const wert = median(a), q = a.filter(T.fehler).length / a.length;
+      o[k] = { wert: +wert.toFixed(T.k === 'hand' ? 2 : 1), anteil: +q.toFixed(2), n: a.length, fehler: T.fehler(wert) && q >= SITZ.FEHLER, gut: T.gut ? T.gut(wert) && q <= 1 - SITZ.FEHLER : false };
+    } return o;
+  }
+  takt(g) {
+    const X = TAKTMASS, a = this.T; if (!X.GAENGE.includes(g) || a.length < X.MIN_N || a.at(-1).t - a[0].t < X.MIN_S) return null; const z = a.map(x => x.hz).sort((x, y) => x - y), q = p => z[Math.round(p * (z.length - 1))], sp = q(0.9) - q(0.1), h = a.length >> 1;
+    return { spanne: +sp.toFixed(2), hz: +median(z).toFixed(2), trend: +(median(a.slice(-h).map(x => x.hz)) - median(a.slice(0, h).map(x => x.hz))).toFixed(2), sekunden: a.length, ungleich: sp > X.UNGLEICH_HZ, gleich: sp <= X.GLEICH_HZ && a.length >= X.LOB_N };
+  }
+  gesagt(msg, t) { const [, art, a, x] = msg; this.letzte = t; const k = art === 'p' ? 'lob' : a.thema; this.zuletzt[k] = t; this.n[k] = (this.n[k] || 0) + 1; if (x) this.zuletzt[x] = t; if (art === 'c' && SITZ.THEMEN[a.thema]?.gut) this.korr = { k: a.thema, t }; else if (x) this.korr = null; if (a.thema === 'takt') this.T = []; if (a.thema === 'gang') this.wechsel = null; }
+}
+
 export class Coach {
   constructor(opt = {}) { this.opt = Object.assign({ gapAny: 8, gapCat: 20, gapPraise: 16, maxPerMin: 5, gapCatSlow: 40 }, opt); this.reset(); }
-  reset() { this.hist = []; this.sig = []; this.last = {}; this.lastAny = -99; this.lastPraise = -99; this.glatt = new GangGlaettung(); this.gaitRaw = null; this.prevGait = null; this.baseF = []; this.track = null; this.miss = 0; this.gait = null; this.gw = null; this.lastGaitCalc = -99; this.baseG = {}; this.walkSince = undefined; this.walkSaid = false; this.lastWalk = undefined; this._lastG = null; this._kopfBad = false; this._fc = {}; this.said = []; this.relBilder = []; this.gangGrund = null; this.mehrheit = new MehrheitGlaettung(); this.schwenk = new Schwenk(); this.bew = new Bewegung(); this.bw = null; this.lastBew = -99; this.beine = new Beine(); this.gang2 = new Gang2(); this.g2 = null; this.gangAlt = null; this.gangSeit = 0; this.stufe = STUFEN.voll; this.ueb = new Uebergaenge(); }
+  reset() { this.hist = []; this.sig = []; this.last = {}; this.lastAny = -99; this.lastPraise = -99; this.glatt = new GangGlaettung(); this.gaitRaw = null; this.prevGait = null; this.baseF = []; this.track = null; this.miss = 0; this.gait = null; this.gw = null; this.lastGaitCalc = -99; this.baseG = {}; this.walkSince = undefined; this.walkSaid = false; this.lastWalk = undefined; this._lastG = null; this._kopfBad = false; this._fc = {}; this.said = []; this.relBilder = []; this.gangGrund = null; this.mehrheit = new MehrheitGlaettung(); this.schwenk = new Schwenk(); this.bew = new Bewegung(); this.bw = null; this.lastBew = -99; this.beine = new Beine(); this.gang2 = new Gang2(); this.g2 = null; this.gangAlt = null; this.gangSeit = 0; this.track = null; this.vel = [0, 0]; this.velT = null; this.nb = 0; this.zweifel = 0; this.kontrT = -99; this.kontrolle = { laeufe: 0, nicht_bestaetigt: 0, falsch: 0, versetzt: 0 }; this.messAb = null; this.suchOrt = null; this.sitz = null; this.ueb = new Uebergaenge(); }
 
-  // v2.1: getPatch(box, w, h) -> {data: Float32Array RGB 0..1 (3*w*h), toF(x, y) -> Bildpunkt}; box in Bildpunkten oder null = ganzes Bild
-  // run(aufgabe, data, [1,3,h,w]) -> Promise<{ausgabename: {data, dims}}>, aufgabe = 'pferd' | 'reiterin' | 'kopf'
+  // getPatch(box, w, h) -> {data: Float32Array RGB 0..1 (3*w*h), toF(x, y) -> Bildpunkt}; box in Bildpunkten oder null = ganzes Bild
+  // run(aufgabe, data, [1,3,h,w]) -> Promise<{ausgabename: {data, dims}}>, aufgabe = 'eins' | 'reiterin' | 'pferd'
   // extra.grau() -> {d: Uint8Array, w, h} kleines Graubild (Schwenk aus dem Hintergrund), extra.dreh = Drehrate um die Senkrechte (Grad/s) oder null
-  // Rahmen (pferd) jedes VERFOLGUNG.SEG_JEDES-te Bild, dazwischen mitgeführt; Reiterin jedes Bild, Ausschnitt aus ihren letzten guten Punkten; Kopf 1x je Sekunde.
+  // v2.2.0 Weg A: je Bild ein Umriss 192 (Rahmen, Beine, Kopf), Reiterin jedes 2. Bild, YOLOX zum Suchen und alle 2 s zur Kontrolle.
   async step(t, frameW, frameH, getPatch, run, extra = {}) {
-    const r = { t }, V = VERFOLGUNG, M = MODELLE; this.nb = (this.nb || 0) + 1; this.frameW = frameW;
-    // Schwenk aus dem Hintergrund (Pferd und Reiterin ausgespart)
+    const r = { t, reiterinLauf: false }, M = MODELLE, G = WEG, V = VERFOLGUNG; this.nb++; this.frameW = frameW; this.frameH = frameH; if (extra.schief !== undefined) r.schief = extra.schief;
+    if (this.messAb === null) this.messAb = t; else if (t - this.vorT > G.LUECKE_S) this.nachPause(t, t - this.vorT); this.vorT = t;
     if (extra.grau) { const g = extra.grau(); r.schwenk = this.schwenk.step(g, this.track ? sperrRahmen(this.track, frameW, frameH, g) : null); if (r.schwenk) { r.schwenk.dx *= frameW / g.w; r.schwenk.dy *= frameH / g.h; } }
     if (extra.dreh !== undefined) r.dreh = extra.dreh;
-    const box = (P, b) => [...P.toF(b[0], b[1]), ...P.toF(b[2], b[3])];
-    const pferdLauf = async c => { const P = getPatch(c, M.pferd.S, M.pferd.S), o = await run('pferd', eingabe(M.pferd, P.data), [1, 3, M.pferd.S, M.pferd.S]), e = liesRahmen(M.pferd, o); return { P, h: e.pferd[0] ? { ...e.pferd[0], box: box(P, e.pferd[0].box) } : null, mensch: e.mensch.map(x => ({ ...x, box: box(P, x.box) })) }; };
-    if (!this.track) {
-      // Suche: zuerst ganzes Bild, dann überlappende Ausschnitte (kleines/fernes Pferd), je Bild nur ein Lauf
-      const s = Math.min(frameW, frameH), L = Math.max(frameW, frameH), tiles = [null];
-      for (let o = 0; o + s <= L + 1; o += s / 2) tiles.push(frameW >= frameH ? [o, 0, o + s, s] : [0, o, s, o + s]);
-      const tb = tiles[(this._ti || 0) % tiles.length]; this._ti = ((this._ti || 0) + 1) % tiles.length; r.suche = true;
-      const e = await pferdLauf(tb);
-      if (e.h) { this.track = e.h.box; this.miss = 0; this._ti = 0; this.lastSeg = -99; this.segBoxen = []; }
-      this.hist.push(r); return this.after(r);
+    const box = (P, b) => [...P.toF(b[0], b[1]), ...P.toF(b[2], b[3])], ende = () => { this.hist.push(r); return this.after(r); };
+    const yolox = async c => { const P = getPatch(c, M.pferd.S, M.pferd.S), e = liesRahmen(M.pferd, await run('pferd', eingabe(M.pferd, P.data), [1, 3, M.pferd.S, M.pferd.S])); return { h: e.pferd[0] ? box(P, e.pferd[0].box) : null, mensch: e.mensch.map(x => ({ ...x, box: box(P, x.box) })) }; };
+    if (!this.track) { // Suche mit YOLOX, je Bild ein Lauf: nach einer Pause zuerst am letzten Ort, dann ganzes Bild und überlappende Ausschnitte
+      const s = Math.min(frameW, frameH), L = Math.max(frameW, frameH), tiles = [null]; for (let o = 0; o + s <= L + 1; o += s / 2) tiles.push(frameW >= frameH ? [o, 0, o + s, s] : [0, o, s, o + s]);
+      let tb; if (this.suchOrt) { const b = this.suchOrt, k = (m, a) => Math.max(0, Math.min(a - s, m - s / 2)), x = k((b[0] + b[2]) / 2, frameW), y = k((b[1] + b[3]) / 2, frameH); tb = [x, y, x + s, y + s]; this.suchOrt = null; } else { tb = tiles[(this._ti || 0) % tiles.length]; this._ti = ((this._ti || 0) + 1) % tiles.length; }
+      r.suche = true; const e = await yolox(tb); if (e.h) { this.track = e.h; this.vel = [0, 0]; this.velT = null; this.miss = 0; this._ti = 0; this.zweifel = 0; this.kontrT = t; } return ende();
     }
-    const tb = this.track, bw = tb[2] - tb[0], bh = tb[3] - tb[1], g = this.miss ? V.RAND_VERLOREN : 0;
-    const crop = [Math.max(0, tb[0] - (V.RAND_X + g) * bw), Math.max(0, tb[1] - (V.RAND_OBEN + g) * bh), Math.min(frameW, tb[2] + (V.RAND_X + g) * bw), Math.min(frameH, tb[3] + (V.RAND_UNTEN + g) * bh)];
-    const segJetzt = this.miss > 0 || this.nb - (this.lastSeg ?? -99) >= V.SEG_JEDES + this.stufe.SEG_PLUS || t - (this.lastSegT ?? -99) >= V.SEG_MAX_S;
-    let hb = tb, mensch = [];
-    if (segJetzt) {
-      const e = await pferdLauf(crop);
-      if (!e.h) { if (++this.miss >= V.MISS_SUCHE) { this.track = null; this._ti = 0; } this.hist.push(r); return this.after(r); }
-      hb = e.h.box; this.track = hb; this.miss = 0; this.lastSeg = this.nb; this.lastSegT = t; r.hconf = e.h.conf; r.segFrisch = true; mensch = e.mensch;
-      this.segBoxen = [...(this.segBoxen || []), { t, b: hb }].slice(-2); this.frozen = hb;
-    } else r.segFrisch = false;
-    // Reiterin: Ausschnitt aus den Punkten des letzten guten Bildes, sonst Mensch-Rahmen aus dem Pferde-Modell, sonst aus dem Pferderahmen
-    const RI = REITERIN, lg = this.letzteReiterin && t - this.letzteReiterin.t <= RI.NACHFUEHREN_S ? this.letzteReiterin : null;
-    const pm = pickRider(mensch, hb); let qb, quelle;
-    // Punkte-Ausschnitt wandert mit dem Pferderahmen mit (Mitte des Rahmens seit dem guten Bild)
-    if (pm) { qb = pm.box; quelle = 'mensch'; }
-    else if (lg) { const b = lg.box, w = b[2] - b[0], h = b[3] - b[1], dx = (hb[0] + hb[2] - lg.hb[0] - lg.hb[2]) / 2, dy = (hb[1] + hb[3] - lg.hb[1] - lg.hb[3]) / 2; qb = [b[0] - RI.RAND[0] * w + dx, b[1] - RI.RAND[1] * h + dy, b[2] + RI.RAND[2] * w + dx, b[3] + RI.RAND[3] * h + dy]; quelle = 'punkte'; }
-    else { qb = ausPferd(hb); quelle = 'pferd'; }
-    const PR = getPatch(reiterinAusschnitt(M.reiterin, qb), M.reiterin.W, M.reiterin.H), op = await run('reiterin', PR.data, [1, 3, M.reiterin.H, M.reiterin.W]);
-    const pk = liesPunkte(M.reiterin, op); pk.kp = pk.kp.map(q => PR.toF(q[0], q[1])); pk.conf = pk.kc.reduce((a, b) => a + b, 0) / 17; pk.box = punkteRahmen(pk.kp, pk.kc);
-    // Rahmen mitführen (nicht eingefroren): Rumpf-Punkte der Reiterin seit dem letzten Bild, sonst Geschwindigkeit der letzten zwei Rahmen
-    if (!segJetzt && V.MITFUEHREN !== 'aus') {
-      let d = null; const vp = this.vorPunkte;
-      if (V.MITFUEHREN === 'punkte' && vp && pk.box) { const ks = [5, 6, 11, 12].filter(k => pk.kc[k] > 0.4 && vp.kc[k] > 0.4); if (ks.length >= 2) { const dx = ks.map(k => pk.kp[k][0] - vp.kp[k][0]), dy = ks.map(k => pk.kp[k][1] - vp.kp[k][1]); d = [median(dx), median(dy)]; r.mitgefuehrt = 'punkte'; } }
-      if (!d && this.segBoxen?.length === 2 && this.vorT !== undefined) { const [a, b] = this.segBoxen, dt = b.t - a.t; if (dt > 0 && dt < 0.6) { const f = (t - this.vorT) / dt; d = [((b.b[0] + b.b[2]) - (a.b[0] + a.b[2])) / 2 * f, ((b.b[1] + b.b[3]) - (a.b[1] + a.b[3])) / 2 * f]; r.mitgefuehrt = 'tempo'; } }
-      if (d) { const mx = V.MITFUEHREN_MAX * bw; d = d.map(v => Math.max(-mx, Math.min(mx, v))); hb = [tb[0] + d[0], tb[1] + d[1], tb[2] + d[0], tb[3] + d[1]]; this.track = hb; }
+    // Ausschnitt: Rahmen mit Schwenk und eigener Bewegung vorausgerechnet, Größe und Unterkante aus den letzten Rahmen
+    const tr = this.track, c2 = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2], dt = this.velT === null ? 0 : t - this.velT, h = tr[3] - tr[1], sx = r.schwenk?.dx ?? 0, sy = r.schwenk?.dy ?? 0, lim = (v, m) => Math.max(-m, Math.min(m, v));
+    const mx = sx + lim(this.vel[0] * dt, 0.5 * h), my = sy + lim(this.vel[1] * dt, 0.2 * h), B = this.beine; B.ausschnitt(t, { schwenk: r.schwenk, hb: null });
+    const HH = B.F.length >= 3 ? median(B.F.map(x => x.h)) : h, nah = B.F.filter(x => x.t > t - 0.7), u = nah.length ? median(nah.map(x => x.u)) + B.py : tr[3] + my, cx = (tr[0] + tr[2]) / 2 + mx, gr = this.miss ? 1.5 : 1, b = [cx - 1.1 * HH * gr, u - 1.15 * HH * gr, cx + 1.1 * HH * gr, u + 0.1 * HH * gr, HH];
+    const E = M.eins, P = getPatch(b.slice(0, 4), E.S, E.S), o = await run('eins', P.data, [1, 3, E.S, E.S]), e = liesRahmen(E, o).pferd.find(x => x.box[0] < E.S / 2 && x.box[2] > E.S / 2);
+    if (!e) { if (++this.miss >= 2) { this.track = null; this._ti = 0; } return ende(); }
+    const hb = box(P, e.box), m = maskeIns(E, o, e);
+    // Kontrolle: Ist da wirklich ein Pferd?
+    let mensch = []; if (t - this.kontrT >= (this.zweifel ? G.ZWEIFEL_S : G.KONTROLLE_S)) {
+      const w = hb[2] - hb[0], hh = hb[3] - hb[1], k = await yolox([Math.max(0, hb[0] - V.RAND_X * w), Math.max(0, hb[1] - V.RAND_OBEN * hh), Math.min(frameW, hb[2] + V.RAND_X * w), Math.min(frameH, hb[3] + V.RAND_UNTEN * hh)]); this.kontrT = t; this.kontrolle.laeufe++; mensch = k.mensch; r.kontrolle = !!k.h && iou(k.h, hb) >= G.KONTROLLE_IOU;
+      if (r.kontrolle) this.zweifel = 0;
+      else if (k.h) { this.kontrolle.versetzt++; this.track = k.h; this.vel = [0, 0]; this.velT = null; B.F = []; this.zweifel = 0; return ende(); } // das Pferd ist woanders im Ausschnitt
+      else { this.kontrolle.nicht_bestaetigt++; if (++this.zweifel >= G.ZWEIFEL_N) { this.kontrolle.falsch++; this.track = null; this._ti = 0; this.zweifel = 0; B.F = []; return ende(); } }
     }
-    this.vorPunkte = pk.box ? pk : null; this.vorT = t;
-    r.hb = hb; r.hbFest = this.frozen || hb; r.reiterinQuelle = quelle;
-    const rd = pk.box && pickRider([pk], hb) ? pk : null;
-    if (rd) {
-      const pl = reiterinPlausibel(rd, hb); r.reiterinSicher = pl.ok; r.reiterinGrund = pl.grund; r.riderRoh = rd;
-      if (pl.ok) { r.rider = rd; this.letzteReiterin = { t, box: rd.box, hb }; }
-    } else { r.reiterinSicher = false; r.reiterinGrund = pk.box ? 'nicht auf dem Pferd' : 'keine Punkte'; }
-    const fl = r.rider ? facingLeft(r.rider) : null; r.blickLinks = fl;
-    if (r.rider && fl !== null) Object.assign(r, riderMetrics(r.rider, fl)); // Sitz-Werte nur, wenn die Reiterin sicher ist
-    // Kopfhaltung: Umriss 1x je Sekunde (Ausschnitt wie beim Pferderahmen)
-    if (fl !== null && t - (this.lastKopf ?? -99) >= M.kopf.ALLE_S * this.stufe.KOPF) {
-      this.lastKopf = t; const PK = getPatch(crop, M.kopf.S, M.kopf.S), ok = await run('kopf', PK.data, [1, 3, M.kopf.S, M.kopf.S]), e = liesRahmen(M.kopf, ok); r.kopfLauf = true;
-      if (e.pferd[0]) { const gm = headGeom(maskeIns(M.kopf, ok, e.pferd[0]), fl), k = M.kopf.S / S; if (gm) { r.ang = gm.ang; r.hy = gm.hy; r.ny = gm.ny; r.seg = [PK.toF(gm.pa[0] * k, gm.pa[1] * k), PK.toF(gm.pb[0] * k, gm.pb[1] * k)]; } }
-    }
-    // Beine (nur ab Tempo 0,9)
-    const bb = this.beine.ausschnitt(t, r); if (bb && this.beinFaellig()) { r.beine = await this.beine.messen(t, bb, getPatch, run); r.beinLauf = true; }
-    this.hist.push(r);
-    return this.after(r);
+    if (this.velT !== null && r.schwenk && dt < 0.5) { const a = c2(hb), q = c2(tr); this.vel = [0.5 * this.vel[0] + 0.5 * (a[0] - q[0] - sx) / dt, 0.5 * this.vel[1] + 0.5 * (a[1] - q[1] - sy) / dt]; }
+    this.track = hb; this.velT = t; this.miss = 0; B.F.push({ t, h: hb[3] - hb[1], u: hb[3] - B.py }); r.hb = r.hbFest = hb; r.hconf = e.conf; r.segFrisch = true; r.reiterinSicher = false; r.zweifel = this.zweifel > 0;
+    if (this.beinFaellig()) { r.beine = spreizung(m, P, b, E.S); r.beinLauf = true; B.S.push({ t, x: r.beine }); }
+    // Reiterin: Ausschnitt aus den Punkten des letzten guten Bildes, sonst Mensch-Rahmen der Kontrolle, sonst aus dem Pferderahmen
+    const lr = this.letzteReiterin; if (this.nb % G.REITERIN_JEDES === 0) {
+      const RI = REITERIN, lg = lr && t - lr.t <= RI.NACHFUEHREN_S ? lr : null, pm = pickRider(mensch, hb); let qb;
+      if (pm) { qb = pm.box; r.reiterinQuelle = 'mensch'; }
+      else if (lg) { const q = lg.box, w = q[2] - q[0], hh = q[3] - q[1], dx = c2(hb)[0] - c2(lg.hb)[0], dy = c2(hb)[1] - c2(lg.hb)[1]; qb = [q[0] - RI.RAND[0] * w + dx, q[1] - RI.RAND[1] * hh + dy, q[2] + RI.RAND[2] * w + dx, q[3] + RI.RAND[3] * hh + dy]; r.reiterinQuelle = 'punkte'; }
+      else { qb = ausPferd(hb); r.reiterinQuelle = 'pferd'; }
+      const R = M.reiterin, PR = getPatch(reiterinAusschnitt(R, qb), R.W, R.H), pk = liesPunkte(R, await run('reiterin', PR.data, [1, 3, R.H, R.W])); r.reiterinLauf = true;
+      pk.kp = pk.kp.map(q => PR.toF(q[0], q[1])); pk.conf = pk.kc.reduce((a, b) => a + b, 0) / 17; pk.box = punkteRahmen(pk.kp, pk.kc);
+      if (pk.box && pickRider([pk], hb)) { const pl = reiterinPlausibel(pk, hb); r.reiterinSicher = pl.ok; r.reiterinGrund = pl.grund; r.riderRoh = pk; if (pl.ok) { r.rider = pk; this.letzteReiterin = { t, box: pk.box, hb, p: pk }; } } else r.reiterinGrund = pk.box ? 'nicht auf dem Pferd' : 'keine Punkte';
+      const fl = r.rider ? facingLeft(r.rider) : null; r.blickLinks = fl; if (fl !== null) { Object.assign(r, riderMetrics(r.rider, fl)); this.fl = { t, l: fl }; } // Sitz-Werte nur, wenn die Reiterin sicher ist
+      r.paar = !!r.rider;
+    } else { r.paar = !!lr && t - lr.t <= G.PAAR_S; r.reiterinSicher = r.paar; if (r.paar) r.riderAlt = lr.p; }
+    // Kopfhaltung aus demselben Umriss, 1x je Sekunde
+    if (this.fl && t - this.fl.t <= G.PAAR_S && t - (this.lastKopf ?? -99) >= G.KOPF_S) { this.lastKopf = t; r.kopfLauf = true; const gm = headGeom(m, this.fl.l), k = E.S / S; if (gm) { r.ang = gm.ang; r.hy = gm.hy; r.ny = gm.ny; r.seg = [P.toF(gm.pa[0] * k, gm.pa[1] * k), P.toF(gm.pb[0] * k, gm.pb[1] * k)]; } }
+    return ende();
   }
+  // Nach einer Messpause: Bilder davor nicht mit denen danach verrechnen, Gang und Hand bleiben stehen
+  nachPause(t, d) { this.schwenk.vor = null; this.beine.F = []; if (this.track) this.suchOrt = this.track; this.track = null; this._ti = 0; this.messAb = t; this.bew.vorFrisch = null; this.bew.vorT = null; this.bew.handT += d; if (this.gang2.gangT !== null) this.gang2.gangT += d; }
 
   // Beine messen, wenn das schnelle (3 s) oder das ruhige Tempo (5 s) ab 0,9 liegt oder fehlt
-  beinFaellig() { const a = this.bw?.tempo ?? null, b = this.g2?.tempo ?? null; return this.stufe.BEINE && this.beine.faellig(a === null || b === null ? null : Math.max(a, b)); }
+  beinFaellig() { const a = this.bw?.tempo ?? null, b = this.g2?.tempo ?? null; return this.beine.faellig(a === null || b === null ? null : Math.max(a, b)); }
 
   after(r) {
     const t = r.t, o = this.opt;
@@ -702,7 +785,8 @@ export class Coach {
     this.relBilder.push({ t, ...relWerte(r.hb, r.rider || (REITERIN.GANG_AUCH_UNSICHER && /unsicher$/.test(r.reiterinGrund || '') ? r.riderRoh : undefined)) }); // v2.1: für den Gang auch Punkte, denen nur Hüfte oder Schulter fehlt // auch mit gehaltener Box (Messung v2.0.14: besser als Box-Signale nur aus frischen Bildern)
     while (this.relBilder.length && this.relBilder[0].t <= t - GANG_REL.FENSTER_S - 1) this.relBilder.shift();
     // Gangart (jede Sekunde neu)
-    if (GANG_REL.AN && t - this.lastGaitCalc >= 1) {
+    if (GANG2.AN) { /* v2.2.0: alte Regel nicht mehr mitrechnen (braucht 9,5 B/s) */ }
+    else if (GANG_REL.AN && t - this.lastGaitCalc >= 1) {
       this.lastGaitCalc = t; const e = gangRelativ(this.relBilder, t);
       this.gw = e.w; this.gaitRaw = e.gang; this.gangGrund = e.grund;
       this.gait = this.mehrheit.step(t, this.gaitRaw); this.gangAlt = this.gait;
@@ -719,10 +803,13 @@ export class Coach {
     // v2.1: Tempo und Hand (jedes Bild sammeln, jede Sekunde auswerten)
     this.bew.bild(r, this.frameW || 1); this.gang2.bild(r, this.frameW || 1); this.ueb.bild(r);
     if (t - this.lastBew >= 1) { this.lastBew = t; this.bw = this.bew.sekunde(t); r.bewNeu = true; if (BEINE.AN) this.beine.sekunde(t);
-      if (GANG2.AN) { const vor = this.gang2.gang; this.g2 = this.gang2.sekunde(t, BEINE.AN ? this.beine.w : null); if (this.gang2.gang !== vor) this.gangSeit = t; const u = this.ueb.sekunde(t, this.gang2, this.beine); if (u.length) r.uebergaenge = u; } }
+      if (GANG2.AN && !(this.messAb !== null && t - this.messAb < WEG.WARTEN_S)) { const vor = this.gang2.gang; this.g2 = this.gang2.sekunde(t, BEINE.AN ? this.beine.w : null); if (this.gang2.gang !== vor) this.gangSeit = t; const u = this.ueb.sekunde(t, this.gang2, this.beine); if (u.length) r.uebergaenge = u; } }
     if (GANG2.AN) { this.gait = this.gaitRaw = this.gang2.gang; this.gangGrund = this.g2?.warum ?? null; }
     r.bew = this.bw; r.bein = BEINE.AN ? this.beine.w : null; r.g2 = GANG2.AN ? this.g2 : null; r.gangAlt = this.gangAlt; r.schneller = !!r.g2?.schneller;
     r.gait = this.gait; r.gaitRaw = this.gaitRaw; r.gangGrund = this.gangGrund;
+    r.messAb = this.messAb ?? 0;
+    // v2.2.0 Reitstunde: eigene Auswahl (o.sitz() -> Angaben zum Abschnitt)
+    this.sitz ||= new Sitz(); const sm = this.sitz.step(r, o.sitz?.() ?? null, this.frameW, this.frameH), gross = grossSeitlich(r.hb, this.frameW, this.frameH); if (o.sitz) { r.msg = sm; return r; }
     // Ansage wählen
     let msg = null;
     if (this.t0 === undefined) this.t0 = t;
@@ -735,13 +822,6 @@ export class Coach {
     const stable = this.gait; // schon geglättet: nur bestätigte Wechsel werden angesagt
     // Unterrichtsmodus (o.lesson): nur Korrekturen aus o.cats, nur wenn o.gate() es erlaubt; Gang wird weiter erkannt, aber nicht angesagt
     if (stable && stable === this.gaitRaw && (!GANG2.AN || t - this.gangSeit >= 3) && stable !== this.prevGait && t - this.lastAny > 3 && t - (this.last.gait ?? -99) > 10) { this.last.gait = t; const first = this.prevGait === null; this.prevGait = stable; if (!first && !L) { const prev = this._lastG; msg = [prev && RANK[stable] < RANK[prev] && stable !== 'Halt' ? pick(DOWN_SAY) : pick(GAIT_SAY[stable]), 'info']; } this._lastG = stable; if (stable === 'Schritt' || stable === 'Halt') { this.walkSince = t; this.walkSaid = false; this.lastWalk = t; } }
-    if (!msg && !L && this.gw && TEMPO[this.gait] && this.gaitRaw === this.gait && t - this.lastGaitCalc < 0.01) {
-      const g = this.gait, f = this.gw.asp_f ?? this.gw.f; this.baseG = this.baseG || {}; const B = (this.baseG[g] = (this.baseG[g] || []).concat([f]).slice(-40)); const bf = median(B);
-      if (B.length > 15 && !capped && t - (this.last.tempo ?? -99) > o.gapCat && t - this.lastAny > o.gapAny) {
-        if (f > bf * 1.08) { msg = [pick(TEMPO[g].fast), 'c']; this.last.tempo = t; }
-        else if (f < bf * 0.92) { msg = [pick(TEMPO[g].slow), 'c']; this.last.tempo = t; }
-      }
-    }
     // Jungpferd: Pausen im Schritt nutzen, nach langer Arbeit an Pause erinnern
     if (this.lastWalk === undefined) this.lastWalk = t;
     if (!msg && !L && !capped && this.gait === 'Schritt' && this.walkSince !== undefined && !this.walkSaid && t - this.walkSince > 25 && t - this.lastAny > o.gapAny) { msg = ['Pause gut nutzen, Zügel ganz hingeben.', 'info']; this.walkSaid = true; }
@@ -750,19 +830,21 @@ export class Coach {
     // Kopf: Hysterese (Korrektur unter -16 Grad, Entwarnung erst über -13 Grad)
     if (m.ang !== null && m.ang !== undefined) { if (m.ang < -16) this._kopfBad = true; else if (m.ang > -13) this._kopfBad = false; }
     faults = faults.filter(([k]) => k !== 'ang' || this._kopfBad);
+    const darf = c => NUR_BERICHT.includes(c) ? false : c === 'oberkoerper' ? this.sitz.gerade() : !NUR_GROSS.includes(c) || (gross && t - (this.last[c] ?? -999) >= SITZ.NEBEN_S); // Sitz-Prüfung 28.12.2026
     if (this._kopfBad && m.ang !== null && m.ang >= -16 && m.ang <= -13) { const r0 = RULES[0]; if (!faults.includes(r0)) faults.unshift(r0); }
     // Sitz-Themen nur, wenn sie anhalten (mind. 3 Prüfungen = ca. 3 s) -> kein Dauerfeuer
     this._fc = this._fc || {}; const seenCat = new Set(faults.map(f => f[3]));
     for (const cat of ['bein', 'oberkoerper']) this._fc[cat] = seenCat.has(cat) ? (this._fc[cat] || 0) + 1 : 0;
     faults = faults.filter(f => !['bein', 'oberkoerper'].includes(f[3]) || this._fc[f[3]] >= 12);
+    faults = faults.filter(f => darf(f[3]));
     if (L && !F && o.cats) faults = faults.filter(f => o.cats.includes(f[3]));
-    if (!msg && (!L || (F && (!o.gate || o.gate('lob')))) && !capped && t - this.lastAny > o.gapAny && t - this.lastPraise > o.gapPraise && m.ang !== null && m.ang > -9 && m.ang < 12 && faults.length <= 1 && !faults.some(f => ['kopf', 'zuegel', 'handruhe'].includes(f[3]))) { msg = [pick(PRAISE), 'p']; this.lastPraise = t; }
+    if (!msg && (!L || (F && (!o.gate || o.gate('lob')))) && !capped && t - this.lastAny > o.gapAny && t - this.lastPraise > o.gapPraise && gross && m.ang !== null && m.ang > -9 && m.ang < 12 && faults.length <= 1 && !faults.some(f => ['kopf', 'zuegel', 'handruhe'].includes(f[3]))) { msg = [pick(PRAISE), 'p']; this.lastPraise = t; }
     if (!msg && !capped && t - this.lastAny > o.gapAny && (!L || !o.gate || o.gate('korrektur'))) {
       const slow = c2 => ['bein', 'oberkoerper'].includes(c2) ? (o.gapCatSlow ?? o.gapCat * 2) : (c2 === 'blick' ? Math.min(o.gapCat, 12) : o.gapCat);
       const due = faults.filter(f => t - (this.last[f[3]] ?? -99) > slow(f[3])).sort((a, b) => (this.last[a[3]] ?? -99) - (this.last[b[3]] ?? -99));
       if (due.length) { const [, , ph, cat] = due[0]; msg = [pick(ph), 'c']; this.last[cat] = t; }
     }
-    if (warm) msg = null;
+    if (warm || (msg && !msg[0])) msg = null;
     if (msg) { this.lastAny = t; this.said.push(t); }
     r.msg = msg;
     return r;
@@ -796,11 +878,18 @@ export class Bildpruefung {
   }
   frame(t, r) {
     this.zu(t);
-    const p = !!r.hb, b = p && !!r.rider; this.n++; this.letztBild = t; if (p) { this.nP++; this.tP = t; } if (b) { this.nR++; this.nB++; this.tPaar = this.tR = this.tB = t; }
+    const p = !!r.hb, b = p && (r.paar ?? !!r.rider); this.n++; this.letztBild = t; if (p) { this.nP++; this.tP = t; } if (b) { this.nR++; this.nB++; this.tPaar = this.tR = this.tB = t; }
     if (WERTE.some(k => r[k] !== undefined)) this.letztWert = t;
+  }
+  // v2.2.0 Messpause: Zustand und Anzeige bleiben stehen, die Fristen laufen nicht weiter, die Sekunden zählen nicht
+  messPause(an, t) {
+    if (an === !!this.haelt) return; this.zu(t);
+    if (an) this.haltAb = t; else { const d = t - this.haltAb; for (const k of ['letztPaar', 'letztBild', 'letztWert', 'tP', 'tR', 'tB', 'tPaar']) if (this[k] !== null) this[k] += d; }
+    this.haelt = an;
   }
   // abgelaufene Sekunden abschließen
   zu(t) {
+    if (this.haelt) { this.sek = Math.max(this.sek, Math.floor(t)); this.n = this.nP = this.nR = this.nB = 0; return; }
     for (const s = Math.floor(t); this.sek < s; this.sek++) {
       // Halten: ein Treffer gilt bis HALTEN_S danach weiter. Gehaltene Sekunden zählen nicht für "wieder da" (ok), setzen es aber auch nicht zurück.
       const halt = x => x !== null && this.sek + 1 - x <= BILD.HALTEN_S;
@@ -823,7 +912,7 @@ export class Bildpruefung {
     if (steht && !this.steht) this.letztPaar = Math.min(this.letztPaar, t - steht);
     this.steht = !!steht; if (steht) { this.pferd = this.reiter = this.paar = this.teils = false; this.ok = 0; }
     this.zu(t);
-    const e = { neu: null, ansage: [] }; if (this.nurAnzeige || this.ruhe) return e;
+    const e = { neu: null, ansage: [] }; if (this.nurAnzeige || this.ruhe || (this.haelt && !steht)) return e;
     const frei = () => !this.angesagt && (this.letztAnsage === null || t - this.letztAnsage >= BILD.ANSAGE_S), sag = (...k) => { this.letztAnsage = t; this.angesagt = true; this.ansagen++; e.ansage = k; };
     if (this.zustand === 'da') {
       const wiederDa = !steht && this.n && this.nB / this.n >= BILD.ANTEIL; // laufende Sekunde zählt schon mit, sonst pausiert eine 4-s-Lücke
@@ -866,6 +955,7 @@ export class Lektion {
     this.segs = plan.segmente.map(a => ({ ...a })).sort((a, b) => a.start_s - b.start_s);
     for (const s of this.segs) { s.laenge = s.ende_s - s.start_s; s.fest = this.fixed.filter(f => f.t_s >= s.start_s && f.t_s < s.ende_s).map(f => ({ id: f.id, ab: f.t_s - s.start_s })); }
     this.end = plan.dauer_s ?? this.segs[this.segs.length - 1].ende_s;
+    this.zusatz = R.zusatz_pro_min_max ?? null; // Reitstunde: im Training zählen nur Ansagen außer den festen Kommandos; "frei" zählt für sich
     this.log = []; this.pausen = []; this.busyUntil = -99; this.lastFixedEnd = -99;
     this.seg = null; this.next = Infinity; this.slot = 0; this.ptr = {};
     this.darf = o.darf || null; this.gesperrt = { hilfe: 0, lob: 0 }; this._gz = null; // darf(art) -> false: Hilfe wartet auf das Paar, Lob fällt aus
@@ -886,6 +976,7 @@ export class Lektion {
   text(code) { return this.plan.sprechtexte?.[code] || code; }
   // Obergrenze: kein 60-s-Fenster mit mehr als maxMin Ansagen (gespielte + geplante feste + neue)
   capOk(t) {
+    if (this.zusatz !== null) { const fr = this.frei(t); return this.log.filter(e => e.kind !== 'pause' && e.t > t - 60 && this.frei(e.t + this.lead) === fr && (fr || e.kind !== 'fest')).length + (fr ? this.fixed.slice(this.fi).filter(f => f.t_s < t + 60 && this.frei(f.t_s)).length : 0) < (fr ? this.freiMax : this.zusatz); }
     const pts = this.log.filter(e => e.kind !== 'pause' && e.t > t - 60).map(e => e.t);
     pts.push(t); for (let i = this.fi; i < this.fixed.length && this.fixed[i].t_s - this.lead < t + 60; i++) pts.push(this.fixed[i].t_s - this.lead);
     pts.sort((a, b) => a - b); const max = this.frei(t) ? this.freiMax : this.maxMin;
@@ -897,7 +988,7 @@ export class Lektion {
     if (t < this.busyUntil + this.gap) return false;                                   // Abstand zur vorigen
     const nf = this.nextFixed(); if (nf && nf.t_s - this.lead - (t + d) < this.gap) return false; // Abstand zur nächsten festen
     if (t + d > this.end) return false;
-    if (kind === 'korrektur' || (kind === 'lob' && this.frei(t))) {
+    if (kind === 'korrektur' || kind === 'gang' || (kind === 'lob' && (this.frei(t) || this.zusatz !== null))) {
       if (t < this.lastFixedEnd + this.lock) return false;
       if (!this.frei(t) && this.log.filter(e => e.kind === 'korrektur' && e.t > t - 60).length >= this.corrMax) return false;
     }
@@ -924,8 +1015,8 @@ export class Lektion {
   }
   // Korrektur aus der Kamera anbieten: true = darf gespielt werden (wird dann eingetragen)
   // kind 'lob' nur im Abschnitt "frei" (Lob aus der Kamera)
-  offer(t, text, d, code = null, kind = 'korrektur') { if (kind === 'lob' && !this.frei(t)) return false; if (!this.canPlay(t, d, kind)) return false; this.add(t, code, kind, d, text).quelle = 'kamera'; return true; }
-  canCorrect(t, d = 2.5, kind = 'korrektur') { return (kind !== 'lob' || this.frei(t)) && this.canPlay(t, d, kind); }
+  offer(t, text, d, code = null, kind = 'korrektur') { if (kind === 'lob' && this.zusatz === null && !this.frei(t)) return false; if (!this.canPlay(t, d, kind)) return false; this.add(t, code, kind, d, text).quelle = 'kamera'; return true; }
+  canCorrect(t, d = 2.5, kind = 'korrektur') { return (kind !== 'lob' || this.zusatz !== null || this.frei(t)) && this.canPlay(t, d, kind); }
   pauseStart(t, wall, art = 'hand') { this.pausen.push({ t: +t.toFixed(1), von: wall, bis: null, art }); }
   pauseEnd(t, wall) { const p = this.pausen[this.pausen.length - 1]; if (p && !p.bis) p.bis = wall; this.busyUntil = Math.max(this.busyUntil, t); }
   done(t) { return t >= this.end; }
@@ -934,6 +1025,21 @@ export class Lektion {
     return { seg: s, phase: s?.phase || '–', gang: s?.gang || '–', hand: s?.hand || '', rest: s ? s.ende_s - t : 0, next: nf ? { code: nf.id, text: this.text(nf.id), in: nf.t_s - t } : null, total: this.end - t };
   }
 }
+
+// ---------- v2.2.0: Reitstunde = frei, Lektion, frei bis Stopp ----------
+export const GANG_KOMMANDO = ['F01', 'F06', 'F08', 'F12', 'F13', 'F21', 'F23', 'F27', 'F28', 'F30', 'F32']; // danach wird die Messpause verschoben
+export const SCHWERPUNKTE = { oberkoerper: 'Oberkörper', blick: 'Blick', hand: 'Handhöhe', handruhe: 'Handruhe', kopf: 'Kopf/Hals Pferd' };
+// v = reitstunde.json (Blöcke der gekürzten Lektion, feste Ansagen ab Blockanfang oder vor Blockende) -> Plan für Lektion
+export function reitstunde(v, { frei_min = 10, lektion_min = 10 } = {}) {
+  const F = Math.round(60 * frei_min), soll = v.bloecke.reduce((s, b) => s + b.dauer_s, 0), f = 60 * lektion_min / soll, segs = [], fest = []; let t = 0;
+  const sag = (t_s, id) => fest.push({ t_s, id, text: v.sprechtexte[id] }), frei = (id, dauer) => { segs.push({ id, start_s: t, ende_s: t + dauer, gang: 'frei', hand: 'frei', phase: 'Frei reiten', typ: 'frei', pool_hilfen: [], pool_lob: [], hilfen_pro_min: 0 }); t += dauer; };
+  if (F > 0) { sag(0, 'F01'); if (F >= 120) sag(F - 60, 'F35'); frei('FR1', F); }
+  let summe = 0; for (const b of v.bloecke) { const a = F + Math.round(summe * f), e = F + Math.round((summe += b.dauer_s) * f); for (const x of b.ansagen) sag(x.ab_s !== undefined ? a + x.ab_s : e - x.vor_ende_s, x.id); segs.push({ id: b.id, start_s: a, ende_s: e, gang: b.gang, hand: b.hand, phase: b.phase, pool_hilfen: b.pool_hilfen, pool_lob: [], hilfen_pro_min: b.hilfen_pro_min }); t = e; }
+  sag(t, 'F37'); const ende = t; frei('FR2', 4 * 3600);
+  return { name: 'Reitstunde (' + frei_min + ' min frei, ' + lektion_min + ' min Lektion, frei bis Stopp)', stand: v.stand, dauer_s: t, offen_ab_s: ende, lektion_ab_s: F, regeln: v.regeln, schwerpunkte: v.schwerpunkte, sprechtexte: v.sprechtexte, segmente: segs, feste_ansagen: fest.sort((a, b) => a.t_s - b.t_s) };
+}
+// Schwerpunkt zur Planzeit t: je Abschnitt einer
+export function schwerpunkt(plan, t) { const S = plan.schwerpunkte; if (t < plan.lektion_ab_s) return S.frei1; if (t < plan.offen_ab_s) return S.lektion; return S.frei2; }
 
 // ---------- v2.1.2: "Lektion reagiert" (Test, Standard aus): nach dem Kommando auf Gang und Hand warten ----------
 export const REAKTION = {
