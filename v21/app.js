@@ -1,7 +1,7 @@
-import { Coach, RULES, Lektion, Bildpruefung, BILD, MODELLE, SCHWENK, GANG2, WEG, TAKT, Messtakt, Reaktion, reitstunde, schwerpunkt, SCHWERPUNKTE, GANG_KOMMANDO, SITZ, schieflage, grossSeitlich } from './core.js?v=2.2.1';
+import { Coach, RULES, Lektion, Bildpruefung, BILD, MODELLE, SCHWENK, GANG2, WEG, TAKT, Messtakt, Reaktion, reitstunde, schwerpunkt, SCHWERPUNKTE, GANG_KOMMANDO, SITZ, schieflage, grossSeitlich, Uebungen, UEBUNG, zaehltAlsRuhe } from './core.js?v=2.2.2';
 import { Lage, LAGE_TEXT } from './lage.js?v=2.1.2';
-import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern, teilSpeichern, benennen, einheitName } from './aufnahme.js?v=2.2.1';
-import { Rueckmeldung } from './rueckmeldung.js?v=2.2.1';
+import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern, teilSpeichern, benennen, einheitName } from './aufnahme.js?v=2.2.2';
+import { Rueckmeldung } from './rueckmeldung.js?v=2.2.2';
 
 const $ = id => document.getElementById(id);
 const vid = $('vid'), ov = $('ov'), ctx = ov.getContext('2d');
@@ -9,13 +9,13 @@ const status = t => $('status').textContent = t;
 
 // ---------- Schalter der Startseite (werden gemerkt) ----------
 // Video ist bei jedem Öffnen AUS (Wärme: mit Aufnahme fiel die Erkennung am 27.12. von 9 auf 4 B/s)
-const OPT = { mw: true, reagiert: false, reiter: '', lektion: '', frei_min: 10, lektion_min: 10, ...(() => { try { return JSON.parse(localStorage.getItem('rc21_u_opt') || '{}'); } catch { return {}; } })() };
-const optSpeichern = () => { OPT.mw = $('mw').checked; OPT.reagiert = $('reagiert').checked; OPT.reiter = $('kz').value.trim().slice(0, 6); OPT.lektion = $('lek-wahl').value || OPT.lektion; OPT.frei_min = +$('rs-frei').value; OPT.lektion_min = +$('rs-lek').value; try { localStorage.setItem('rc21_u_opt', JSON.stringify(OPT)); } catch { } };
-$('mw').checked = !!OPT.mw; $('rec').checked = false; $('reagiert').checked = OPT.reagiert === true; $('kz').value = OPT.reiter; for (const [id, v] of [['rs-frei', OPT.frei_min], ['rs-lek', OPT.lektion_min]]) if ([...$(id).options].some(o => +o.value === v)) $(id).value = v;
+const OPT = { mw: true, uebungen: true, reagiert: false, reiter: '', lektion: '', frei_min: 10, lektion_min: 10, ...(() => { try { return JSON.parse(localStorage.getItem('rc21_u_opt') || '{}'); } catch { return {}; } })() };
+const optSpeichern = () => { OPT.mw = $('mw').checked; OPT.uebungen = $('ueb').checked; OPT.reagiert = $('reagiert').checked; OPT.reiter = $('kz').value.trim().slice(0, 6); OPT.lektion = $('lek-wahl').value || OPT.lektion; OPT.frei_min = +$('rs-frei').value; OPT.lektion_min = +$('rs-lek').value; try { localStorage.setItem('rc21_u_opt', JSON.stringify(OPT)); } catch { } };
+$('mw').checked = !!OPT.mw; $('ueb').checked = OPT.uebungen !== false; $('rec').checked = false; $('reagiert').checked = OPT.reagiert === true; $('kz').value = OPT.reiter; for (const [id, v] of [['rs-frei', OPT.frei_min], ['rs-lek', OPT.lektion_min]]) if ([...$(id).options].some(o => +o.value === v)) $(id).value = v;
 
 // ---------- Modelle laden ----------
 // Messschalter über die Adresse (nur für Tests): ?threads=0 (ein Kern), ?takt=0 (ohne Messpausen), ?frei= und ?lek= (Minuten der Reitstunde)
-const Q = new URLSearchParams(location.search), VERSION = 'v2.2.1-test';
+const Q = new URLSearchParams(location.search), VERSION = 'v2.2.2-test';
 const THREADS = Q.get('threads') === '0' || !self.crossOriginIsolated ? 1 : Math.min(4, navigator.hardwareConcurrency || 2);
 // v2.2.0: Die Erkennung rechnet immer im Hintergrund (Rechenteil). Nach jedem Lauf wird er beendet und für den nächsten neu geladen.
 let hg = null, neuGeladen = 0; const AUFGABEN = ['eins', 'reiterin', 'pferd'];
@@ -128,19 +128,25 @@ let voice = null, muted = false, busyUntil = 0, nSaid = 0, unlocked = false, sId
 // Web Audio: einmal per Fingertipp gestartet, danach dürfen Ansagen jederzeit kommen (iOS)
 try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { } // auch bei Stumm-Schalter
 const KZ_TEXT = { 'Jetzt ist es schon viel besser.': 'L24', 'Die Zügel ruhig dran lassen, nicht zupfen.': 'K01' }; // Korrektur-Satz -> Kürzel in index-kuerzel.json
-const TEXT_NEU = { 'Zügel gleichmäßig dran lassen, nicht zupfen.': 'Die Zügel ruhig dran lassen, nicht zupfen.' }; // Satz aus core.js -> Satz der Tondatei (core.js bleibt unverändert)
-let actx = null, soundsReady = null, cur = null; const bufs = {}; let KZ = {}; // KZ: Kürzel (F01 …) -> Datei (s47 …)
+const TON_ERSATZ = { s49: 's49b', s88: 's88b', s115: 's115b', s117: 's117b', s32: 's32b', s37: 's37b', s25: 's110', s80: 's111', s81: 's112' }; // v2.2.2: alte Tondatei -> neue, nur in v21 (sounds/ und /unterricht/ bleiben unverändert)
+const KZ_ERSATZ = { L02: 'Genau so, das ist richtig.', L03: 'Toll, das sieht gut aus.' }; // Text dazu, damit Anzeige und Bericht zum Ton passen
+const TEXT_NEU = { 'Gut so!': 'Sehr gut, genau so weiter.', 'Schritt. Lob sie, Zügel hingeben.': 'Schritt. Du darfst sie loben, die Zügel ganz lang.', 'Halt. Lob sie.': 'Halt. Jetzt darfst du sie loben.', 'Zügel gleichmäßig dran lassen, nicht zupfen.': 'Die Zügel ruhig dran lassen, nicht zupfen.' }; // Satz aus core.js -> Satz der Tondatei (core.js bleibt unverändert)
+let UEBPLAN = null, actx = null, soundsReady = null, cur = null; const bufs = {}; let KZ = {}; // KZ: Kürzel (F01 …) -> Datei (s47 …)
 async function loadSounds() {
   try { const j = await (await fetch('../sounds/index.json')).json(); sIdx = j;
     try { KZ = await (await fetch('../sounds/index-kuerzel.json')).json(); } catch { KZ = {}; }
     for (const [txt, k] of Object.entries(KZ_TEXT)) if (KZ[k]) sIdx[txt] = KZ[k]; // Töne nur für die Unterrichtsseite (index.json bleibt wie in v1.9.2)
-    const names = [...new Set([...Object.values(j), ...Object.values(KZ)])];
+    try { const p = await (await fetch('./sitzuebungen.json', { cache: 'no-cache' })).json(); UEBPLAN = p; } catch { UEBPLAN = null; } // v2.2.2: eigene Liste, sounds/index*.json bleiben unverändert
+    for (const [alt, neu] of Object.entries(TEXT_NEU)) if (sIdx[alt] && !sIdx[neu]) sIdx[neu] = sIdx[alt]; for (const M of [sIdx, KZ]) for (const k in M) M[k] = TON_ERSATZ[M[k]] || M[k];
+    const names = [...new Set([...Object.values(sIdx), ...Object.values(KZ), ...(UEBPLAN?.uebungen || []).map(u => u.ton)])];
     await Promise.all(names.map(async n => { try { const ab = await (await fetch('../sounds/' + n + '.mp3')).arrayBuffer(); bufs[n] = await actx.decodeAudioData(ab); } catch { } }));
     snd('Ton bereit (' + Object.keys(bufs).length + ' Ansagen geladen)');
   } catch (e) { snd('Ton-Fehler beim Laden: ' + e.message); }
 }
 // Tondatei abspielen (Name s..), gibt die Länge in Sekunden zurück; null = Datei fehlt
+function uebungAb() { if (ueTon) { const q = ueTon; ueTon = null; try { q.stop(); } catch { } } } // jede andere Ansage geht vor
 function playBuf(n) {
+  uebungAb();
   const b = n && bufs[n]; if (!actx || !b) return null;
   if (actx.state !== 'running') actx.resume();
   const s = actx.createBufferSource(); s.buffer = b; s.connect(actx.destination); if (rec?.mix) s.connect(rec.mix); s.start(); cur = s; tonBis = Math.max(tonBis, performance.now() + 1000 * b.duration);
@@ -165,6 +171,7 @@ function pickVoice() {
 speechSynthesis.onvoiceschanged = pickVoice; pickVoice();
 const snd = t => { const e = $('snd'); if (e) e.textContent = t; };
 function tts(text) {
+  uebungAb();
   try { if (speechSynthesis.speaking) speechSynthesis.cancel(); speechSynthesis.resume(); } catch { }
   const u = new SpeechSynthesisUtterance(text); u.lang = 'de-DE'; if (voice) u.voice = voice; u.volume = 1;
   u.onstart = () => snd('Ton ok (Synth) · ' + (++nSaid)); u.onerror = e => snd('Ton-Fehler: ' + e.error);
@@ -212,7 +219,7 @@ function starttonSpielen() {
   tonBis = Math.max(tonBis, performance.now() + 1000); const b = $('blitz'); b.hidden = false; setTimeout(() => b.hidden = true, 700);
 }
 let coach = new Coach(FREQ.normal), running = false, t0 = 0, last = null, banner = null, log = [], stats, wake = null, echtzeit = false;
-function resetStats() { optSpeichern(); ueb = []; ub = []; ubAuf = null; startton = null; neuGeladen = 0; MT = Q.get('takt') === '0' ? null : new Messtakt(0); minuten = []; minute = null; messSek = { n: 0, m: 0 }; pauseSek = new Set(); schiefSek = []; zm = {}; msSek = {}; fpsText = '–'; mwOn = haken.messwerte; $('fps').textContent = '–'; mw = []; mwT = []; mwA = null; learn = { samples: [], marks: [] }; lastSampleT = -9; stats = { frames: 0, horse: 0, ang: [], gait: {}, msgs: [], start: Date.now(), fault: {}, seen: {}, work: 0, maxWork: 0, lastT: null, walks: 0, prevG: null }; }
+function resetStats() { optSpeichern(); ueb = []; ub = []; ubAuf = null; startton = null; neuGeladen = 0; MT = Q.get('takt') === '0' ? null : new Messtakt(0); minuten = []; minute = null; messSek = { n: 0, m: 0 }; pauseSek = new Set(); schiefSek = []; UE = null; ueTon = null; ansageBis = wichtigBis = performance.now(); zm = {}; msSek = {}; fpsText = '–'; mwOn = haken.messwerte; $('fps').textContent = '–'; mw = []; mwT = []; mwA = null; learn = { samples: [], marks: [] }; lastSampleT = -9; stats = { frames: 0, horse: 0, ang: [], gait: {}, msgs: [], start: Date.now(), fault: {}, seen: {}, work: 0, maxWork: 0, lastT: null, walks: 0, prevG: null }; }
 
 // ---------- Kamera und Mikro öffnen ----------
 const KAMERA = { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } };
@@ -297,7 +304,7 @@ function starteAufnahme(mitBild, kennung) {
 }
 // Zusatzfelder im Bericht
 const technik = () => ({ modelle: Object.fromEntries(AUFGABEN.map(a => [a, MODELLE[a].datei.split('/').pop()])), drehsensor: drehStatus, gangregel: 'Tempo, Beine, Reiterin (27.12.2026)', reiterin_jedes_n_bild: WEG.REITERIN_JEDES, kontrolle_alle_s: WEG.KONTROLLE_S, kontrolle: coach.kontrolle, threads: THREADS, cross_origin_isolated: !!self.crossOriginIsolated, bildzeit_rvfc: RVFC });
-const zusatz = () => ({ einheit, technik: { ...technik(), zeit_je_bild: zmBericht(), messtakt: taktBericht(), rechenteil_neustarts: neuGeladen }, startton, je_minute: minuten, unterbrechungen: ub, unterdrueckte_ansagen: stillBericht(), uebergaenge: ueb, bildzeit: bzBericht(), reiter: OPT.reiter || null, lektion_id: K?.kennung || null, haken: { ...haken, text: hakenText(haken) }, kamera_oeffnen: kamLog, ...(freigabe ? { freigabe_nach_stopp: freigabe } : {}), ...(diag ? { diagnose: diagBericht() } : {}), ...(BP ? { bild: bildBericht() } : {}), ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
+const zusatz = () => ({ einheit, technik: { ...technik(), zeit_je_bild: zmBericht(), messtakt: taktBericht(), rechenteil_neustarts: neuGeladen }, startton, je_minute: minuten, unterbrechungen: ub, unterdrueckte_ansagen: stillBericht(), sitzuebungen: { an: !!OPT.uebungen, geladen: !!UEBPLAN, anzahl: log.filter(x => x.art === 'uebung').length, nach_s_ruhe: UEBUNG.RUHE_S, abstand_s: UEBUNG.ABSTAND_S, hoechstens_1_je_s: UEBUNG.ZWISCHEN_S }, uebergaenge: ueb, bildzeit: bzBericht(), reiter: OPT.reiter || null, lektion_id: K?.kennung || null, haken: { ...haken, text: hakenText(haken) }, kamera_oeffnen: kamLog, ...(freigabe ? { freigabe_nach_stopp: freigabe } : {}), ...(diag ? { diagnose: diagBericht() } : {}), ...(BP ? { bild: bildBericht() } : {}), ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
 
 // ---------- Gemeinsame Bildprüfung (Logik: Bildpruefung in core.js): Ampel, Hinweis, Ansage, Pause der Lektion ----------
 // Ein Takt für alles: erst Einfrieren/Kamera-Neustart (kamPruefen), dann Pferd/Reiter. Stehendes Bild zählt als "nicht erkannt".
@@ -458,6 +465,17 @@ async function loop() {
     const d = (performance.now() - a) / 1000; if (d < 2) { if (live()) messSek.n++; messSek.m += d; } // längere Lücken (Anruf, Neustart) zählen nicht als langsam
   }
 }
+// ---------- v2.2.2: Sitzübungen, nur beim freien Reiten (Reitstunde "frei" und Freies Reiten), Regel: Uebungen in core.js ----------
+let UE = null, ueTon = null, ansageBis = 0, wichtigBis = 0; // Ende der letzten Ansage / der letzten Korrektur, Kommando oder Übung (performance.now)
+function uebungTick() { // 1x je s
+  if (!UE && UEBPLAN && OPT.uebungen) UE = new Uebungen(UEBPLAN); if (!UE || !running || !live() || ubAuf || !BP || BP.nurAnzeige || (K && (!K.rs || !K.startPerf || K.paused))) return;
+  const w = performance.now(), t = jetztS(), pt = K ? planT() : 0, frei = !K || K.lek.frei(pt), P = K ? schwerpunkt(K.plan, pt) : 'oberkoerper', frisch = last && t - last.t < 7;
+  const u = UE.tick({ t, ruhe: (w - wichtigBis) / 1000, abstand: (w - Math.max(ansageBis, tonBis)) / 1000, frei, paar: bildDarf('info') && !!last?.hb, gang: last?.gait || null, sicher: !!frisch && ['Tempo', 'Beine', 'Reiterin', 'Beine, langsam'].includes(last?.g2?.warum), korrektur: !!coach.sitz?.korrekturNah(last?.t ?? 0, P, UEBUNG.VORRANG_S), inMin: log.filter(x => x.s > t - 60).length });
+  if (!u) return; const d = bufs[u.ton]?.duration ?? u.dauer_s; if (K ? !K.lek.canPlay(pt, d, 'uebung') : w < busyUntil) return;
+  UE.gesagt(u, t); ueTon = null; if (!muted) { if (playBuf(u.ton) === null) tts(u.text); else { const q = cur; ueTon = q; q.onended = () => { if (ueTon === q) ueTon = null; }; } }
+  const info = { ausloeser: 'Übung', uebung: u.thema, passend_zu: u.gang, werte: { gang: last?.gait || null } };
+  if (K) noteLesson(K.lek.add(pt, u.id, 'uebung', d, u.text), info); else { banner = { msg: [u.text, 'info'], w }; showBanner(); merkeAnsage({ t: Math.round(last?.t ?? t), text: u.text, kind: 'info', code: u.id, art: 'uebung', ...info }); $('cnt').textContent = 'Ansagen: ' + log.length; }
+}
 // v2.2.1: unterdrückte Sitz-Ansagen mit Grund (gesammelt in Sitz.U, Zeit = Sekunden seit Start)
 const stillMerken = (r, grund) => { const a = r.msg[2]; if (r.msg[1] === 'c' && a?.thema) coach.sitz?.still(r.t, a.thema, grund, Object.values(a.werte || {})[0] ?? null); };
 const stillSummen = () => { const o = {}; for (const u of coach.sitz?.U || []) { const k = o[u.grund] ||= { faelle: 0, sekunden: 0 }; k.faelle++; k.sekunden += Math.round(u.bis - u.s) + 1; } return o; };
@@ -465,6 +483,8 @@ const stillBericht = () => ({ hinweis: 'Fehler gemessen, aber nicht angesagt. s 
 const stillHtml = () => { const e = Object.entries(stillSummen()); return e.length ? '<h3>Unterdrückte Ansagen</h3><table><tr><td>Grund</td><td>Fälle · Sekunden</td></tr>' + e.sort((a, b) => b[1].sekunden - a[1].sekunden).map(([k, v]) => `<tr><td>${k}</td><td>${v.faelle} · ${v.sekunden}</td></tr>`).join('') + '</table>' : ''; };
 // Jede Ansage im Bericht: Uhrzeit, Satz, Auslöser, Messwerte, Sicherheit
 function merkeAnsage(e) {
+  const bis = performance.now() + 1000 * (bufs[e.code]?.duration ?? bufs[KZ[e.code]]?.duration ?? 2.5), art = e.art || { p: 'lob', info: 'gang' }[e.kind] || 'korrektur';
+  ansageBis = Math.max(ansageBis, bis); if (!zaehltAlsRuhe(art)) wichtigBis = Math.max(wichtigBis, bis);
   const d = new Date(); log.push({ utc: d.toISOString(), uhrzeit: d.toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin' }), s: +jetztS().toFixed(1), satz: e.text, ausloeser: null, werte: null, sicherheit: null, ...e, sicherheit: e.sicherheit == null ? null : +(+e.sicherheit).toFixed(2) });
 }
 // ---------- Unterbrechung: Anruf, gesperrter Bildschirm, andere App ----------
@@ -579,7 +599,7 @@ function diagTick() {
   if (spaet && dt > 3 && !document.hidden && !ubAuf) { unterbrochen('Seite stand ' + Math.round(dt) + ' s'); ubAuf.w -= 1000 * dt; wiederDa(); }
   if (hg?.offen.size && !document.hidden) { hg.haengt += Math.min(dt, 1.5); if (hg.haengt > 8) hg.ab('Rechenteil antwortet nicht'); } // Absturz ohne Fehlermeldung
   if (!document.hidden && actx && actx.state !== 'running') actx.resume().catch(() => { });
-  schiefMelden(); taktSekunde(Math.min(dt, 2)); const L = rec?.lauf; if (L && rec.art !== 'nur ton' && !rec.pausiert && rec.sliceOk && L.sek.length >= 6 && L.sek.slice(-6).every(x => !x.daten) && w - (diag.recW || -1e9) > 20000) { diag.recW = w; rec.neustart('keine Daten seit 6 s'); }
+  schiefMelden(); uebungTick(); taktSekunde(Math.min(dt, 2)); const L = rec?.lauf; if (L && rec.art !== 'nur ton' && !rec.pausiert && rec.sliceOk && L.sek.length >= 6 && L.sek.slice(-6).every(x => !x.daten) && w - (diag.recW || -1e9) > 20000) { diag.recW = w; rec.neustart('keine Daten seit 6 s'); }
   const a = rec?.letzte || null, erk = +(diag.erk / dt).toFixed(1); diag.erk = 0;
   diag.rows.push([Math.floor((w - diag.p0) / 1000), erk, a ? a.aufnahme_bps ?? a.gemalt_bps : null, a ? a.kbit_s : null, document.visibilityState, wakeZustand(), document.hidden || spaet ? 'ja' : 'nein', BP ? (BP.echtPaar ? 1 : 0) : null, a ? a.teil : null]);
   if (wakeZustand() === 'aus' && !document.hidden && w - (diag.wakeW || 0) > 10000) { diag.wakeW = w; wakeAn('erneut'); }
@@ -627,7 +647,7 @@ function stopSession() {
   const anteil = p => stats.frames && p != null ? p + ' % der Zeit' : '–';
   const cnt = {}; log.filter(l => l.kind === 'c').forEach(l => cnt[l.text] = (cnt[l.text] || 0) + 1);
   const rows = [['Dauer', mins + ' min'], ['Haken', hakenText(haken)], ['Pferd erkannt', anteil(bRep.bild?.pferd_prozent)], ['Paar im Bild (Pferd und Reiter)', anteil(bRep.bild?.paar_prozent)], ['Nase zur Senkrechten (Mittel)', med + '°'], ['Anteil hinter der Senkrechten', behind === null ? '–' : behind + ' %'],
-  ...gangRows, ['Ansagen gesamt', log.length], ['davon Korrekturen', log.filter(l => l.kind === 'c').length], ['davon Lob', log.filter(l => l.kind === 'p').length]];
+  ...gangRows, ['Ansagen gesamt', log.length], ['davon Korrekturen', log.filter(l => l.kind === 'c').length], ['davon Lob', log.filter(l => l.kind === 'p').length], ['davon Übungen', log.filter(l => l.art === 'uebung').length]];
   // Fehleranteile je Bereich, Punktzahl, Schwerpunkte
   const share = {}; for (const c in CAT) if ((stats.seen[c] || 0) > 10) share[c] = Math.round(100 * (stats.fault[c] || 0) / stats.seen[c]);
   const vals = Object.values(share), score = vals.length ? Math.max(0, Math.round(100 - vals.reduce((s, v) => s + v, 0) / vals.length)) : null;
@@ -656,7 +676,7 @@ function stopSession() {
     '<h3>Anteil der Zeit mit Fehler je Bereich</h3><table>' + Object.entries(share).map(([c, v]) => `<tr><td>${CAT[c][0]}</td><td>${v} %${trend(v, prev?.share?.[c], 'down')}</td></tr>`).join('') + '</table>' +
     '<h3>Häufigste Korrekturen</h3><table>' + Object.entries(cnt).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<tr><td>${k}</td><td>${v}×</td></tr>`).join('') + '</table>' +
     '<h3>Verlauf (letzte Einheiten)</h3><table><tr><td>Datum</td><td>Punkte · hinter Senkr. · Min</td></tr>' + hist.slice(-8).reverse().map(h => `<tr><td>${h.d} (${h.src || 'Live'})${h.rating ? ' ★' + h.rating : ''}</td><td>${h.score ?? '–'} · ${h.behind ?? '–'} % · ${h.mins}</td></tr>`).join('') + '</table>' +
-    (isL ? lessonHtml() : '<h3>Alle Ansagen</h3><table>' + log.map(l => `<tr><td>${l.code ? l.code + ' · ' : ''}${l.text}</td><td>${l.t} s</td></tr>`).join('') + '</table>') + minutenHtml();
+    (isL ? lessonHtml() : '<h3>Alle Ansagen</h3><table>' + log.map(l => `<tr><td>${l.code ? l.code + ' · ' : ''}${l.text}${l.art === 'uebung' ? ' <small>(Übung)</small>' : ''}</td><td>${l.t} s</td></tr>`).join('') + '</table>') + minutenHtml();
   $('rep').insertAdjacentHTML('beforeend', themenHtml() + stillHtml() + (A ? '<div id="rep-auf"></div>' : '') + '<h3>War es hilfreich für die Reiterin?</h3><div id="rate" style="display:flex;gap:8px;flex-wrap:wrap">' + [1, 2, 3, 4, 5].map(n => `<button data-n="${n}">${n}</button>`).join('') + '</div><div id="rate-info" style="color:#9a958b;margin-top:6px">1 = gar nicht, 5 = sehr</div>');
   lastSum = sum; lastHist = hist;
   $('rate').onclick = e => { const n = +e.target.dataset?.n; if (!n) return; sum.rating = n; try { localStorage.setItem(HK, JSON.stringify(hist)); } catch { } $('rate-info').textContent = 'Gespeichert: ' + n + ' von 5'; };
@@ -797,7 +817,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const mmss = x => { x = Math.max(0, Math.round(x)); return Math.floor(x / 60) + ':' + String(x % 60).padStart(2, '0'); };
 const durOf = code => bufs[KZ[code]]?.duration ?? 0.9 + (K?.plan?.sprechtexte?.[code]?.length || 20) * 0.07;
 function planT() { if (!K || !K.startPerf) return -1; return ((K.paused ? K.pauseAt : performance.now()) - K.startPerf - K.pausedMs) / 1000; }
-const KIND = { fest: 'info', hilfe: 'info', lob: 'p', korrektur: 'c', pause: 'info', nachfrage: 'info', gang: 'info' };
+const KIND = { fest: 'info', hilfe: 'info', lob: 'p', korrektur: 'c', pause: 'info', nachfrage: 'info', gang: 'info', uebung: 'info' };
 const AUSLOESER = { fest: 'Plan', hilfe: 'Plan (Hilfe)', lob: 'Plan (Lob)', nachfrage: 'Plan wartet', pause: 'Bild fehlt oder Pause' };
 function noteLesson(e, info = null) {
   banner = { msg: [e.text, KIND[e.kind]], w: performance.now() }; showBanner();
@@ -806,7 +826,7 @@ function noteLesson(e, info = null) {
 }
 async function startLesson(file, kennung, ohneSperre = false, rs = null) { // rs = { frei_min, lektion_min }: Reitstunde
   K = null; await checkUnsaved();
-  let plan; try { plan = await (await fetch('./' + file, { cache: 'no-cache' })).json(); } catch (e) { status('Plan nicht geladen: ' + e.message); btStop(); return; } if (rs) plan = reitstunde(plan, rs);
+  let plan; try { plan = await (await fetch('./' + file, { cache: 'no-cache' })).json(); } catch (e) { status('Plan nicht geladen: ' + e.message); btStop(); return; } if (rs) plan = reitstunde(plan, rs); for (const k in KZ_ERSATZ) if (plan.sprechtexte?.[k]) plan.sprechtexte[k] = KZ_ERSATZ[k];
   status('Lade Ansagen …'); await soundsReady;
   wakeAn('start');
   let cam = false; haken = { video: $('rec').checked, messwerte: $('mw').checked }; freigabe = null;
@@ -941,7 +961,7 @@ function phasenBericht() {
     const ts = an.map(e => e.s).sort((a, b) => a - b); let mx = 0; for (let i = 0; i < ts.length; i++) { let c = 0; for (let j = i; j < ts.length && ts[j] < ts[i] + 60; j++) c++; mx = Math.max(mx, c); }
     const gs = K.gang.filter(g => g[0] >= p.von_s && g[0] < p.bis_s), gang = {}; for (const g of gs) { const k = g[2] || 'unsicher'; gang[k] = (gang[k] || 0) + 1; }
     const ok = gs.filter(g => g[2] && g[1] && g[1] !== 'frei');
-    return { nr: p.nr, teil: p.teil, von_s: p.von_s, bis_s: p.bis_s, ansagen: an.length, feste: n('fest'), hilfen: n('hilfe'), korrekturen: n('korrektur'), lob: n('lob'), gang_ansagen: n('gang'), max_ansagen_60s: mx,
+    return { nr: p.nr, teil: p.teil, von_s: p.von_s, bis_s: p.bis_s, ansagen: an.length, feste: n('fest'), hilfen: n('hilfe'), korrekturen: n('korrektur'), lob: n('lob'), gang_ansagen: n('gang'), uebungen: n('uebung'), max_ansagen_60s: mx,
       gang_s: gang, gang_passt_prozent: p.teil === 'training' && ok.length ? Math.round(100 * ok.filter(g => g[1] === g[2]).length / ok.length) : null,
       zeit_s: p.zeit_s, geprueft_s: p.geprueft_s, paar_s: p.paar_s, paar_prozent: p.geprueft_s ? Math.round(100 * p.paar_s / p.geprueft_s) : null, pause_s: p.pause_s };
   });
@@ -956,13 +976,13 @@ function lessonRows() {
   const L = lessonData(), n = k => L.ansagen.filter(a => a.art === k).length;
   return [['Modus', L.plan], ['Start (UTC)', (L.start_utc || '').slice(0, 19).replace('T', ' ')],
     ['Ende', L.ende === 'fertig' ? 'Plan vollständig' : 'beendet bei ' + mmss(L.plan_zeit_s)], ['Pausen von Hand', L.pausen.filter(p => p.art !== 'bild').length],
-    ['Ansagen fest · Hilfe · Lob · Korrektur', n('fest') + ' · ' + n('hilfe') + ' · ' + n('lob') + ' · ' + n('korrektur')], ['Größte Zahl Ansagen in 60 s', L.max_ansagen_60s],
+    ['Ansagen fest · Hilfe · Lob · Korrektur', n('fest') + ' · ' + n('hilfe') + ' · ' + n('lob') + ' · ' + n('korrektur')], ['Übungen', OPT.uebungen ? n('uebung') : 'aus'], ['Größte Zahl Ansagen in 60 s', L.max_ansagen_60s],
     ['Gang passt zum Plan', L.gang_passt_prozent === null ? '–' : L.gang_passt_prozent + ' % (von ' + L.gang_erkannt_s + ' s)'], ['Kamera', L.kamera ? 'an' : 'aus']];
 }
 function lessonHtml() {
   const L = lessonData();
   return phasenHtml(L) + '<h3>Plan (Abschnitte)</h3><table>' + L.segmente.map(s => `<tr><td>${s.id} · ${s.phase} · ${s.gang} (${s.hand})${s.teil ? ' · ' + s.teil : ''}</td><td>${mmss(s.start_s)}–${mmss(s.ende_s)}</td></tr>`).join('') + '</table>' +
-    '<h3>Alle Ansagen</h3><table>' + L.ansagen.map(a => `<tr><td>${a.code || ''} · ${a.text} <small>(${a.art}${a.teil ? ', ' + a.teil : ''})</small></td><td>${mmss(a.s)}</td></tr>`).join('') + '</table>' +
+    '<h3>Alle Ansagen</h3><table>' + L.ansagen.map(a => `<tr><td>${a.code || ''} · ${a.text} <small>(${a.art === 'uebung' ? 'Übung' : a.art}${a.teil ? ', ' + a.teil : ''})</small></td><td>${mmss(a.s)}</td></tr>`).join('') + '</table>' +
     (L.pausen.length ? '<h3>Pausen</h3><table>' + L.pausen.map(p => `<tr><td>bei ${mmss(p.t)}${p.art === 'bild' ? ' (kein Bild)' : ''}</td><td>${(p.von || '').slice(11, 19)}–${(p.bis || '').slice(11, 19)} UTC</td></tr>`).join('') + '</table>' : '');
 }
 addEventListener('pagehide', () => { if (K && running) saveDraft(); });
@@ -984,7 +1004,7 @@ $('go-kurz').onclick = () => { unlock(true); drehFreigabe(); btStart(); startLes
 $('pause').onclick = pauseLesson; $('weiter').onclick = resumeLesson; $('ende').onclick = endLesson;
 function zurStart() { rm?.zu(); rm = null; K = null; lastData = null; $('rec-box').innerHTML = ''; $('report').style.display = 'none'; $('start').style.display = 'grid'; erkennungNeu(); try { scrollTo(0, 0); } catch { } zeigeFunde(); }
 $('again').onclick = zurStart;
-$('mw').onchange = $('kz').onchange = $('reagiert').onchange = $('rs-frei').onchange = $('rs-lek').onchange = optSpeichern;
+$('mw').onchange = $('ueb').onchange = $('kz').onchange = $('reagiert').onchange = $('rs-frei').onchange = $('rs-lek').onchange = optSpeichern;
 $('rec').onchange = () => $('rec-warm').hidden = !$('rec').checked;
 // Lektionen: neue Lektion = JSON-Datei + Eintrag in lektionen.json
 let LEKTIONEN = [{ id: 'lektion1', name: 'Lektion 1', datei: 'lektion.json', dauer_min: 26 }];

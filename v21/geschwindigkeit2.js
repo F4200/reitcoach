@@ -2,7 +2,7 @@
 // Je Bild EIN Modell (192) für Pferderahmen, Beine und Kopf, Reiterin jedes 2. Bild, YOLOX alle 2 s zur Kontrolle, höchstens 9 B/s, Videoaufnahme und Messwerte an.
 // Feste Ausschnitte ohne Rücksicht auf das Bild: Die Last ist immer gleich, auch ohne Pferd.
 // 2f2: Schalter "Aufnahme aus", "5 s messen, 5 s Pause", "Rechenteil alle 4 min neu starten". Nach jedem Test werden Rechenteil, Modelle und Leinwände freigegeben, der nächste Start beginnt frisch.
-import { Coach, MODELLE, SCHWENK, eingabe, liesRahmen, liesPunkte, maskeIns, spreizung, headGeom, reiterinAusschnitt } from './core.js?v=2.2.1';
+import { Coach, MODELLE, SCHWENK, eingabe, liesRahmen, liesPunkte, maskeIns, spreizung, headGeom, reiterinAusschnitt } from './core.js?v=2.2.2';
 import { Lage, LAGE_TEXT } from './lage.js?v=2.1.2';
 import { Aufnahme, MIKRO, gefunden, loeschen } from './aufnahme.js?v=2.0.14';
 const $ = i => document.getElementById(i), Q = new URLSearchParams(location.search), vid = $('vid'), VERSION = 'tempotest-2f2', jetzt = () => performance.now(), warte = ms => new Promise(r => setTimeout(r, ms));

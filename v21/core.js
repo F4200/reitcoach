@@ -697,6 +697,8 @@ export class Sitz {
     for (const v of V) if (v !== wahl && v[1] === 'c') this.still(t, v[2].thema, wahl ? 'andere Ansage geht vor' : 'Plan oder Obergrenze je Minute', v[2].werte[S.THEMEN[v[2].thema].k]); return wahl;
   }
   // v2.2.1: warum sagt die App wegen der Handyhaltung gerade nichts zum Sitz? null = alles gut
+  // steht eine Korrektur an (Fehler gemessen und in den nächsten Sekunden fällig)?
+  korrekturNah(t, P, s) { return !this.handy && Object.entries(this.L || {}).some(([k, l]) => l?.fehler && t - (this.zuletzt[k] ?? -999) >= (k === P ? SITZ.SCHWERPUNKT_S : SITZ.NEBEN_S) - s); }
   handyGrund(t) { this.gerade(); return this.G.length && Math.abs(this.schief) > SITZ.SCHIEF_MAX ? 'Handy über ' + SITZ.SCHIEF_MAX + '° schief' : t - this.schnellT <= SITZ.SCHWENK_RUHE_S ? 'schneller Schwenk' : null; }
   // Unterdrückte Ansage für den Bericht: Fehler gemessen, aber nicht angesagt. Zusammenhängende Sekunden mit gleichem Grund = ein Eintrag
   still(t, thema, grund, wert) { this.stillJetzt ??= thema + ': ' + grund; for (let i = this.U.length - 1; i >= 0 && i > this.U.length - 12; i--) { const u = this.U[i]; if (u.thema === thema && u.grund === grund && t - u.bis <= 2.5) { u.bis = +t.toFixed(1); return; } } if (this.U.length < 3000) this.U.push({ s: +t.toFixed(1), bis: +t.toFixed(1), thema, grund, wert }); }
@@ -881,7 +883,7 @@ export const BILD = {
   WEG_S: 5,         // länger nicht erkannt -> "weg" (Lektion pausiert)
   WIEDER_S: 2,      // v2.0.13: so viele Sekunden hintereinander wieder erkannt -> weiter (gezählt ab Pausenbeginn)
   MIN_PAUSE_S: 2,   // kürzere Pausen zählen nicht
-  ANSAGE_S: 15,     // Mindestabstand der Bild-Ansagen; dazu höchstens eine je Pause
+  ANSAGE_S: 60,     // v2.2.2 (vorher 15): Mindestabstand der Bild-Ansagen, beide Sätze zusammen; dazu höchstens eine je Pause
   ANHALTEN_S: 300,  // so lange ohne Bild -> einmal "Lektion angehalten" (Bildschirm), Aufnahme pausiert
   WERT_S: 5,        // Lob nur mit Messwerten aus dieser Zeit
   ALT_S: 2,         // so lange gilt die letzte Auswertung, wenn kein neues Bild fertig wurde
@@ -1000,8 +1002,8 @@ export class Lektion {
   text(code) { return this.plan.sprechtexte?.[code] || code; }
   // Obergrenze: kein 60-s-Fenster mit mehr als maxMin Ansagen (gespielte + geplante feste + neue)
   capOk(t) {
-    if (this.zusatz !== null) { const fr = this.frei(t); return this.log.filter(e => e.kind !== 'pause' && e.t > t - 60 && this.frei(e.t + this.lead) === fr && (fr || e.kind !== 'fest')).length + (fr ? this.fixed.slice(this.fi).filter(f => f.t_s < t + 60 && this.frei(f.t_s)).length : 0) < (fr ? this.freiMax : this.zusatz); }
-    const pts = this.log.filter(e => e.kind !== 'pause' && e.t > t - 60).map(e => e.t);
+    if (this.zusatz !== null) { const fr = this.frei(t); return this.log.filter(e => e.kind !== 'pause' && e.kind !== 'uebung' && e.t > t - 60 && this.frei(e.t + this.lead) === fr && (fr || e.kind !== 'fest')).length + (fr ? this.fixed.slice(this.fi).filter(f => f.t_s < t + 60 && this.frei(f.t_s)).length : 0) < (fr ? this.freiMax : this.zusatz); }
+    const pts = this.log.filter(e => e.kind !== 'pause' && e.kind !== 'uebung' && e.t > t - 60).map(e => e.t);
     pts.push(t); for (let i = this.fi; i < this.fixed.length && this.fixed[i].t_s - this.lead < t + 60; i++) pts.push(this.fixed[i].t_s - this.lead);
     pts.sort((a, b) => a - b); const max = this.frei(t) ? this.freiMax : this.maxMin;
     for (let i = 0; i < pts.length; i++) { let n = 0; for (let j = i; j < pts.length && pts[j] < pts[i] + 60; j++) n++; if (n > max) return false; }
@@ -1018,7 +1020,7 @@ export class Lektion {
     }
     return this.capOk(t);
   }
-  add(t, code, kind, d, text) { const e = { t, s: t + this.lead, code, kind, dur: d, text: text || this.text(code) }; this.log.push(e); if (kind !== 'pause') this.busyUntil = Math.max(this.busyUntil, t + d); return e; }
+  add(t, code, kind, d, text) { const e = { t, s: t + this.lead, code, kind, dur: d, text: text || this.text(code) }; this.log.push(e); if (kind !== 'pause' && kind !== 'uebung') this.busyUntil = Math.max(this.busyUntil, t + d); return e; } // eine Übung hält nichts auf: jede andere Ansage bricht sie ab
   // jede Ansage, die jetzt starten soll (höchstens eine)
   tick(t) {
     const nf = this.nextFixed();
@@ -1064,6 +1066,23 @@ export function reitstunde(v, { frei_min = 10, lektion_min = 10 } = {}) {
 }
 // Schwerpunkt zur Planzeit t: je Abschnitt einer
 export function schwerpunkt(plan, t) { const S = plan.schwerpunkte; if (t < plan.lektion_ab_s) return S.frei1; if (t < plan.offen_ab_s) return S.lektion; return S.frei2; }
+
+// ---------- v2.2.2: Sitzübungen beim freien Reiten (ohne DOM) ----------
+// Nur wenn es lange still war. Jede andere Ansage geht vor und bricht eine laufende Übung ab; Übungen zählen nicht in die Obergrenze der Korrekturen.
+export const UEBUNG = { RUHE_S: 60, ABSTAND_S: 10, ZWISCHEN_S: 120, STABIL_S: 20, MAX_PRO_MIN: 3, VORRANG_S: 8 };
+// RUHE_S: s ohne Korrektur, Kommando oder Übung (Gang, Lob und Bildhinweise zählen nicht); ABSTAND_S: s nach jeder Ansage; ZWISCHEN_S: höchstens 1 Übung in dieser Zeit
+// STABIL_S: so lange derselbe Gang, sonst nur allgemeine; MAX_PRO_MIN: alles zusammen; VORRANG_S: wird in dieser Zeit eine Korrektur fällig, keine Übung
+export const zaehltAlsRuhe = art => ['lob', 'gang', 'bild', 'pause'].includes(art);
+export class Uebungen {
+  constructor(plan) { this.plan = plan; this.weg = new Set(); this.gang = null; this.seit = 0; this.thema = null; this.letzte = -999; }
+  // 1x je s. o = { t, ruhe: s seit Korrektur, Kommando oder Übung, abstand: s seit irgendeiner Ansage (je ab deren Ende), frei, paar, gang, sicher, korrektur, inMin } -> Übung { id, gang, thema, text } oder null
+  tick(o) {
+    if (o.gang !== this.gang) { this.gang = o.gang; this.seit = o.t; } if (!o.frei || !o.paar || o.korrektur || o.ruhe < UEBUNG.RUHE_S || o.abstand < UEBUNG.ABSTAND_S || o.t - this.letzte < UEBUNG.ZWISCHEN_S || o.inMin >= UEBUNG.MAX_PRO_MIN) return null;
+    const frei = g => this.plan.uebungen.filter(u => u.gang === g && !this.weg.has(u.id)), passt = o.gang && o.sicher && o.t - this.seit >= UEBUNG.STABIL_S ? frei(o.gang) : [], a = passt.length ? passt : frei('jeder');
+    return a.find(u => u.thema !== this.thema) || a[0] || null;
+  }
+  gesagt(u, t) { this.weg.add(u.id); this.thema = u.thema; this.letzte = t; }
+}
 
 // ---------- v2.1.2: "Lektion reagiert" (Test, Standard aus): nach dem Kommando auf Gang und Hand warten ----------
 export const REAKTION = {

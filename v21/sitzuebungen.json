@@ -1,0 +1,167 @@
+{
+ "name": "Sitzübungen freies Reiten",
+ "stand": "2026-12-28",
+ "hinweis": "Regeln: UEBUNG in core.js. ton = Datei in sounds/ ohne .mp3",
+ "uebungen": [
+  {
+   "id": "U01",
+   "gang": "Schritt",
+   "thema": "Atmung",
+   "text": "Spür, wie dein Atem ruhig kommt und geht.",
+   "ton": "u01",
+   "dauer_s": 2.81
+  },
+  {
+   "id": "U02",
+   "gang": "Schritt",
+   "thema": "Atmung",
+   "text": "Lass deinen Atem ruhig fließen, ganz von allein.",
+   "ton": "u02",
+   "dauer_s": 3.05
+  },
+  {
+   "id": "U04",
+   "gang": "Schritt",
+   "thema": "Mitschwingen",
+   "text": "Lass dich vom Schritt sanft schaukeln.",
+   "ton": "u04",
+   "dauer_s": 2.27
+  },
+  {
+   "id": "U05",
+   "gang": "Schritt",
+   "thema": "Schulter und Hüfte",
+   "text": "Stell dir vor, deine Schultern sind weich wie Butter.",
+   "ton": "u05",
+   "dauer_s": 3.19
+  },
+  {
+   "id": "U06",
+   "gang": "Schritt",
+   "thema": "Blick",
+   "text": "Schau dir den Weg an, der vor dir liegt.",
+   "ton": "u06",
+   "dauer_s": 2.51
+  },
+  {
+   "id": "U07",
+   "gang": "Schritt",
+   "thema": "Ruhige Hand",
+   "text": "Lass deine Hände das Nicken sanft begleiten.",
+   "ton": "u07",
+   "dauer_s": 2.9
+  },
+  {
+   "id": "U08",
+   "gang": "Schritt",
+   "thema": "Schulter und Hüfte",
+   "text": "Spür, wie der Schritt dich links und rechts bewegt.",
+   "ton": "u08",
+   "dauer_s": 3.03
+  },
+  {
+   "id": "U09",
+   "gang": "Trab",
+   "thema": "Mitschwingen",
+   "text": "Lass dich vom Trab tragen.",
+   "ton": "u09",
+   "dauer_s": 1.93
+  },
+  {
+   "id": "U10",
+   "gang": "Trab",
+   "thema": "Wachsen",
+   "text": "Wachse nach oben und bleib dabei locker.",
+   "ton": "u10",
+   "dauer_s": 2.41
+  },
+  {
+   "id": "U11",
+   "gang": "Trab",
+   "thema": "Mitschwingen",
+   "text": "Zähl leise mit: eins, zwei, eins, zwei.",
+   "ton": "u11",
+   "dauer_s": 2.87
+  },
+  {
+   "id": "U12",
+   "gang": "Trab",
+   "thema": "Atmung",
+   "text": "Dein Atem läuft im Trab ganz ruhig weiter.",
+   "ton": "u12",
+   "dauer_s": 2.84
+  },
+  {
+   "id": "U14",
+   "gang": "Trab",
+   "thema": "Blick",
+   "text": "Schau weit voraus.",
+   "ton": "u14",
+   "dauer_s": 1.58
+  },
+  {
+   "id": "U15",
+   "gang": "Trab",
+   "thema": "Mitschwingen",
+   "text": "Schwing mit, wie auf einer sanften Welle.",
+   "ton": "u15",
+   "dauer_s": 2.56
+  },
+  {
+   "id": "U16",
+   "gang": "Trab",
+   "thema": "Schulter und Hüfte",
+   "text": "Stell dir vor, du sitzt auf weichen Federn.",
+   "ton": "u16",
+   "dauer_s": 2.7
+  },
+  {
+   "id": "U17",
+   "gang": "Trab",
+   "thema": "Schulter und Hüfte",
+   "text": "Weiche Schultern machen das Traben leicht.",
+   "ton": "u17",
+   "dauer_s": 2.44
+  },
+  {
+   "id": "U19",
+   "gang": "jeder",
+   "thema": "Atmung",
+   "text": "Hör einen Moment auf deinen Atem.",
+   "ton": "u19",
+   "dauer_s": 2.13
+  },
+  {
+   "id": "U21",
+   "gang": "jeder",
+   "thema": "Wachsen",
+   "text": "Sitz stolz wie eine Königin, ganz entspannt.",
+   "ton": "u21",
+   "dauer_s": 3.2
+  },
+  {
+   "id": "U22",
+   "gang": "jeder",
+   "thema": "Blick",
+   "text": "Dein Blick zeigt ihr den Weg.",
+   "ton": "u22",
+   "dauer_s": 1.87
+  },
+  {
+   "id": "U23",
+   "gang": "jeder",
+   "thema": "Mitschwingen",
+   "text": "Lass die Bewegung einfach durch dich hindurchfließen.",
+   "ton": "u23",
+   "dauer_s": 3.14
+  },
+  {
+   "id": "U24",
+   "gang": "jeder",
+   "thema": "Schulter und Hüfte",
+   "text": "Lass alles Schwere von deinen Schultern gleiten.",
+   "ton": "u24",
+   "dauer_s": 2.8
+  }
+ ]
+}
