@@ -1,6 +1,6 @@
 // Auftrag 2c Punkt 8: Geschwindigkeitstest. 5 min Beine an, 5 min Beine aus; Bilder je Sekunde, ms je Modell, Bericht je Minute.
 // Gleiche Modelle, gleicher Worker und gleiche Ausschnitte wie die App. Volle Last ohne Rücksicht auf das Bild: Pferd jedes 3. Bild, Reiterin jedes Bild, Kopf 1x je s, Beine wie in BEINE eingestellt.
-import { MODELLE, VERFOLGUNG, BEINE, SCHWENK, Schwenk, eingabe, liesRahmen, liesPunkte, maskeIns, spreizung, reiterinAusschnitt } from './core.js?v=2.2.0';
+import { MODELLE, VERFOLGUNG, BEINE, SCHWENK, Schwenk, eingabe, liesRahmen, liesPunkte, maskeIns, spreizung, reiterinAusschnitt } from './core.js?v=2.2.1';
 import { Lage, LAGE_TEXT } from './lage.js?v=2.1.2';
 const $ = i => document.getElementById(i), Q = new URLSearchParams(location.search), vid = $('vid'), VERSION = 'v2.1.2-test', jetzt = () => performance.now();
 const MIN = Math.max(1, Math.min(30, +Q.get('min') || 5)), MINUTE = Q.get('kurz') === '1' ? 6000 : 60000; // ?min=5 Minuten je Phase; ?kurz=1: Minute = 6 s (nur zum Prüfen der Seite)

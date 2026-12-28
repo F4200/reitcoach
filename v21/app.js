@@ -1,7 +1,7 @@
-import { Coach, RULES, Lektion, Bildpruefung, BILD, MODELLE, SCHWENK, GANG2, WEG, TAKT, Messtakt, Reaktion, reitstunde, schwerpunkt, SCHWERPUNKTE, GANG_KOMMANDO, SITZ, schieflage, grossSeitlich } from './core.js?v=2.2.0';
+import { Coach, RULES, Lektion, Bildpruefung, BILD, MODELLE, SCHWENK, GANG2, WEG, TAKT, Messtakt, Reaktion, reitstunde, schwerpunkt, SCHWERPUNKTE, GANG_KOMMANDO, SITZ, schieflage, grossSeitlich } from './core.js?v=2.2.1';
 import { Lage, LAGE_TEXT } from './lage.js?v=2.1.2';
-import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern, teilSpeichern, benennen, einheitName } from './aufnahme.js?v=2.2.0';
-import { Rueckmeldung } from './rueckmeldung.js?v=2.2.0';
+import { Aufnahme, MIKRO, gefunden, loeschen, teilen, alsDatei, speichern, kopfSpeichern, teilSpeichern, benennen, einheitName } from './aufnahme.js?v=2.2.1';
+import { Rueckmeldung } from './rueckmeldung.js?v=2.2.1';
 
 const $ = id => document.getElementById(id);
 const vid = $('vid'), ov = $('ov'), ctx = ov.getContext('2d');
@@ -15,7 +15,7 @@ $('mw').checked = !!OPT.mw; $('rec').checked = false; $('reagiert').checked = OP
 
 // ---------- Modelle laden ----------
 // Messschalter über die Adresse (nur für Tests): ?threads=0 (ein Kern), ?takt=0 (ohne Messpausen), ?frei= und ?lek= (Minuten der Reitstunde)
-const Q = new URLSearchParams(location.search), VERSION = 'v2.2.0-test';
+const Q = new URLSearchParams(location.search), VERSION = 'v2.2.1-test';
 const THREADS = Q.get('threads') === '0' || !self.crossOriginIsolated ? 1 : Math.min(4, navigator.hardwareConcurrency || 2);
 // v2.2.0: Die Erkennung rechnet immer im Hintergrund (Rechenteil). Nach jedem Lauf wird er beendet und für den nächsten neu geladen.
 let hg = null, neuGeladen = 0; const AUFGABEN = ['eins', 'reiterin', 'pferd'];
@@ -79,16 +79,18 @@ function bzBericht() {
   return { quelle: bz.q, bilder: d.length + 1, abstand_mittel_ms: ms(m), zittern_sd_ms: ms(sdOf(d)), abstand_p95_ms: ms(quant(d, 0.95)), abstand_max_ms: ms(Math.max(...d)), bps_aus_abstand: +(1 / m).toFixed(1),
     versatz_uhr_bild_ms: bz.vs.length ? { mittel: Math.round(bz.vs.reduce((x, y) => x + y, 0) / bz.vs.length), p95: Math.round(quant(bz.vs, 0.95)) } : null };
 }
-function getPatch(box, w, h) { const w0 = performance.now(); try { return getPatch0(box, w, h); } finally { zmAdd('ausschnitt', performance.now() - w0); } }
-function getPatch0(box, w, h) {
+function getPatch(box, w, h, grad = 0) { const w0 = performance.now(); try { return getPatch0(box, w, h, grad); } finally { zmAdd('ausschnitt', performance.now() - w0); } }
+function getPatch0(box, w, h, grad) {
   const W = fc.width, H = fc.height, b = box || [0, 0, W, H], k = w + 'x' + h;
   const c = PC[k] ||= (() => { const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }); return cv.getContext('2d', { willReadFrequently: true }); })();
   const bw = b[2] - b[0], bh = b[3] - b[1], sc = Math.min(w / bw, h / bh), ox = (w - bw * sc) / 2, oy = (h - bh * sc) / 2;
   c.fillStyle = 'rgb(114,114,114)'; c.fillRect(0, 0, w, h);
-  c.drawImage(fc, b[0], b[1], bw, bh, ox, oy, bw * sc, bh * sc);
+  const co = Math.cos(grad * Math.PI / 180), si = Math.sin(grad * Math.PI / 180), mx = (b[0] + b[2]) / 2, my = (b[1] + b[3]) / 2;
+  if (grad) { const g = 0.3 * Math.max(bw, bh); c.setTransform(co, si, -si, co, w / 2 - co * w / 2 + si * h / 2, h / 2 - si * w / 2 - co * h / 2); c.drawImage(fc, b[0] - g, b[1] - g, bw + 2 * g, bh + 2 * g, ox - g * sc, oy - g * sc, (bw + 2 * g) * sc, (bh + 2 * g) * sc); c.setTransform(1, 0, 0, 1, 0, 0); } // schiefes Handy: Ausschnitt um seine Mitte gerade drehen
+  else c.drawImage(fc, b[0], b[1], bw, bh, ox, oy, bw * sc, bh * sc);
   const d = c.getImageData(0, 0, w, h).data, n = w * h, buf = new Float32Array(3 * n);
   for (let i = 0, j = 0; i < n; i++, j += 4) { buf[i] = d[j] / 255; buf[n + i] = d[j + 1] / 255; buf[2 * n + i] = d[j + 2] / 255; }
-  return { data: buf, toF: (x, y) => [b[0] + (x - ox) / sc, b[1] + (y - oy) / sc] };
+  return { data: buf, toF: (x, y) => { const u = b[0] + (x - ox) / sc, v = b[1] + (y - oy) / sc; return grad ? [mx + co * (u - mx) + si * (v - my), my - si * (u - mx) + co * (v - my)] : [u, v]; } };
 }
 // v2.1: kleines Graubild des ganzen Bildes für den Schwenk aus dem Hintergrund
 let grauC = null;
@@ -101,16 +103,16 @@ function grau() {
 }
 // v2.1: Drehsensor (Drehrate um die Senkrechte, Grad/s). Freigabe beim Antippen von Start; ohne Freigabe läuft alles weiter.
 // v2.2.0: Schieflage (Grad) aus demselben Sensor, Mittel seit dem letzten Bild
-let lagSumme = [0, 0, 0], lagN = 0, lagLetzt = null, lagMeldW = -1e9;
-function lageJetzt() { if (lagN) { lagLetzt = schieflage(lagSumme.map(x => x / lagN)); lagSumme = [0, 0, 0]; lagN = 0; } else if (drehStatus !== 'an') lagLetzt = null; return lagLetzt; }
+let schiefSek = [], lagSumme = [0, 0, 0], lagN = 0, lagLetzt = null, lagMeldW = -1e9;
+function lageJetzt() { if (lagN) { lagLetzt = schieflage(lagSumme.map(x => x / lagN)); lagSumme = [0, 0, 0]; lagN = 0; } else if (drehStatus !== 'an') lagLetzt = null; if (lagLetzt) { schiefSek.push(lagLetzt.schief); if (schiefSek.length > 60) schiefSek.shift(); } return lagLetzt; }
 function schiefMelden() { // am Bildschirm, höchstens 1x je min; keine Ansage
-  const s = coach.sitz, w = performance.now(); if (!vid.srcObject || !s || jetztS() < 10 || w - lagMeldW < 60000 || !$('hinweis').hidden || s.gerade() || MT?.pause || (s.hatLage && s.G.length < 5)) return; lagMeldW = w; // kurz nach einer Messpause fehlen noch Werte
-  const t = !s.hatLage ? 'Lagesensor fehlt' : Math.abs(s.schief) > SITZ.SCHIEF_MAX ? 'Handy steht schief (' + String(Math.abs(s.schief)).replace('.', ',') + '°)' : 'Handy wackelt'; diagEreignis(t); hinweis(t + '. Oberkörper wird nicht angesagt.', 6000);
+  const s = coach.sitz, w = performance.now(); if (!vid.srcObject || !s || jetztS() < 10 || w - lagMeldW < 60000 || !$('hinweis').hidden || (s.gerade() && !/schief/.test(s.handy || '')) || MT?.pause || (s.hatLage && s.G.length < 5)) return; lagMeldW = w; // kurz nach einer Messpause fehlen noch Werte
+  const steil = s.hatLage && Math.abs(s.schief) > SITZ.SCHIEF_MAX, t = steil ? 'Handy steht schief (' + String(Math.abs(s.schief)).replace('.', ',') + '°)' : 'Lagesensor fehlt'; diagEreignis(t); hinweis(t + (steil ? '. Zum Sitz wird nichts angesagt.' : '. Oberkörper wird nicht angesagt.'), 6000);
 }
 let drehStatus = 'nicht angefragt', drehSumme = 0, drehN = 0, schwer = null;
 function drehEvent(e) {
   const r = e.rotationRate, g = e.accelerationIncludingGravity; if (!r || r.alpha == null) return;
-  if (g && g.x != null) { const n = Math.hypot(g.x, g.y, g.z) || 1; schwer = [g.x / n, g.y / n, g.z / n]; for (let i = 0; i < 3; i++) lagSumme[i] += schwer[i]; lagN++; }
+  if (g && g.x != null) { const b = e.acceleration, [x, y, z] = b && b.x != null ? [g.x - b.x, g.y - b.y, g.z - b.z] : [g.x, g.y, g.z], n = Math.hypot(x, y, z) || 1; schwer = [x / n, y / n, z / n]; for (let i = 0; i < 3; i++) lagSumme[i] += schwer[i]; lagN++; }
   if (!schwer) return; drehSumme += r.beta * schwer[0] + r.gamma * schwer[1] + r.alpha * schwer[2]; drehN++; // beta um x, gamma um y, alpha um z
 }
 function drehFreigabe() { // muss direkt im Fingertipp laufen
@@ -210,7 +212,7 @@ function starttonSpielen() {
   tonBis = Math.max(tonBis, performance.now() + 1000); const b = $('blitz'); b.hidden = false; setTimeout(() => b.hidden = true, 700);
 }
 let coach = new Coach(FREQ.normal), running = false, t0 = 0, last = null, banner = null, log = [], stats, wake = null, echtzeit = false;
-function resetStats() { optSpeichern(); ueb = []; ub = []; ubAuf = null; startton = null; neuGeladen = 0; MT = Q.get('takt') === '0' ? null : new Messtakt(0); minuten = []; minute = null; messSek = { n: 0, m: 0 }; pauseSek = new Set(); zm = {}; msSek = {}; fpsText = '–'; mwOn = haken.messwerte; $('fps').textContent = '–'; mw = []; mwT = []; mwA = null; learn = { samples: [], marks: [] }; lastSampleT = -9; stats = { frames: 0, horse: 0, ang: [], gait: {}, msgs: [], start: Date.now(), fault: {}, seen: {}, work: 0, maxWork: 0, lastT: null, walks: 0, prevG: null }; }
+function resetStats() { optSpeichern(); ueb = []; ub = []; ubAuf = null; startton = null; neuGeladen = 0; MT = Q.get('takt') === '0' ? null : new Messtakt(0); minuten = []; minute = null; messSek = { n: 0, m: 0 }; pauseSek = new Set(); schiefSek = []; zm = {}; msSek = {}; fpsText = '–'; mwOn = haken.messwerte; $('fps').textContent = '–'; mw = []; mwT = []; mwA = null; learn = { samples: [], marks: [] }; lastSampleT = -9; stats = { frames: 0, horse: 0, ang: [], gait: {}, msgs: [], start: Date.now(), fault: {}, seen: {}, work: 0, maxWork: 0, lastT: null, walks: 0, prevG: null }; }
 
 // ---------- Kamera und Mikro öffnen ----------
 const KAMERA = { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } };
@@ -295,7 +297,7 @@ function starteAufnahme(mitBild, kennung) {
 }
 // Zusatzfelder im Bericht
 const technik = () => ({ modelle: Object.fromEntries(AUFGABEN.map(a => [a, MODELLE[a].datei.split('/').pop()])), drehsensor: drehStatus, gangregel: 'Tempo, Beine, Reiterin (27.12.2026)', reiterin_jedes_n_bild: WEG.REITERIN_JEDES, kontrolle_alle_s: WEG.KONTROLLE_S, kontrolle: coach.kontrolle, threads: THREADS, cross_origin_isolated: !!self.crossOriginIsolated, bildzeit_rvfc: RVFC });
-const zusatz = () => ({ einheit, technik: { ...technik(), zeit_je_bild: zmBericht(), messtakt: taktBericht(), rechenteil_neustarts: neuGeladen }, startton, je_minute: minuten, unterbrechungen: ub, uebergaenge: ueb, bildzeit: bzBericht(), reiter: OPT.reiter || null, lektion_id: K?.kennung || null, haken: { ...haken, text: hakenText(haken) }, kamera_oeffnen: kamLog, ...(freigabe ? { freigabe_nach_stopp: freigabe } : {}), ...(diag ? { diagnose: diagBericht() } : {}), ...(BP ? { bild: bildBericht() } : {}), ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
+const zusatz = () => ({ einheit, technik: { ...technik(), zeit_je_bild: zmBericht(), messtakt: taktBericht(), rechenteil_neustarts: neuGeladen }, startton, je_minute: minuten, unterbrechungen: ub, unterdrueckte_ansagen: stillBericht(), uebergaenge: ueb, bildzeit: bzBericht(), reiter: OPT.reiter || null, lektion_id: K?.kennung || null, haken: { ...haken, text: hakenText(haken) }, kamera_oeffnen: kamLog, ...(freigabe ? { freigabe_nach_stopp: freigabe } : {}), ...(diag ? { diagnose: diagBericht() } : {}), ...(BP ? { bild: bildBericht() } : {}), ...(kam ? { kamera: kamBericht() } : {}), ...(rec ? { aufnahme: rec.info() } : recFehler ? { aufnahme: { art: 'keine', fehler: recFehler } } : {}) });
 
 // ---------- Gemeinsame Bildprüfung (Logik: Bildpruefung in core.js): Ampel, Hinweis, Ansage, Pause der Lektion ----------
 // Ein Takt für alles: erst Einfrieren/Kamera-Neustart (kamPruefen), dann Pferd/Reiter. Stehendes Bild zählt als "nicht erkannt".
@@ -444,7 +446,7 @@ async function loop() {
     if (r.uebergaenge) ueb.push(...r.uebergaenge.map(u => ({ ...u, ...(K && vid.srcObject ? { plan_s: +(planT() - (bildZeit() - u.s)).toFixed(1) } : {}) })));
     last = r; if (K) K.lastFrameW = performance.now(); record(r); sample(r); messwerte(r); draw(r); panel(r);
     if (r.msg && TEXT_NEU[r.msg[0]]) r.msg = [TEXT_NEU[r.msg[0]], ...r.msg.slice(1)];
-    if (r.msg) { const art = { p: 'lob', c: 'korrektur' }[r.msg[1]] || 'info'; if (!bildDarf(art)) { bildGesperrt(art); r.msg = null; } }
+    if (r.msg) { const art = { p: 'lob', c: 'korrektur' }[r.msg[1]] || 'info'; if (!bildDarf(art)) { bildGesperrt(art); stillMerken(r, 'Pferd und Reiterin nicht sicher im Bild'); r.msg = null; } }
     if (r.msg && K) lessonCorrection(r.msg, r);
     else if (r.msg) { banner = { msg: r.msg, w: performance.now() }; say(r.msg[0]); merkeAnsage({ t: Math.round(t), text: r.msg[0], kind: r.msg[1], code: sIdx[r.msg[0]] || 'TTS', ausloeser: r.msg[1] === 'info' ? 'Gang oder Pause' : 'Messwerte', werte: snap(r), sicherheit: r.rider?.conf ?? r.riderAlt?.conf ?? null }); $('cnt').textContent = 'Ansagen: ' + log.length; }
     if (!live()) { // Datei: nächstes Bild holen, am Ende Bericht
@@ -456,6 +458,11 @@ async function loop() {
     const d = (performance.now() - a) / 1000; if (d < 2) { if (live()) messSek.n++; messSek.m += d; } // längere Lücken (Anruf, Neustart) zählen nicht als langsam
   }
 }
+// v2.2.1: unterdrückte Sitz-Ansagen mit Grund (gesammelt in Sitz.U, Zeit = Sekunden seit Start)
+const stillMerken = (r, grund) => { const a = r.msg[2]; if (r.msg[1] === 'c' && a?.thema) coach.sitz?.still(r.t, a.thema, grund, Object.values(a.werte || {})[0] ?? null); };
+const stillSummen = () => { const o = {}; for (const u of coach.sitz?.U || []) { const k = o[u.grund] ||= { faelle: 0, sekunden: 0 }; k.faelle++; k.sekunden += Math.round(u.bis - u.s) + 1; } return o; };
+const stillBericht = () => ({ hinweis: 'Fehler gemessen, aber nicht angesagt. s und bis = Sekunden seit Start, ein Eintrag je zusammenhängender Zeit mit gleichem Grund.', schieflage_ausgleich_bis_grad: SITZ.SCHIEF_MAX, schneller_schwenk_ab_grad_s: SITZ.SCHWENK_MAX, je_grund: stillSummen(), liste: (coach.sitz?.U || []).map(u => ({ uhrzeit: new Date(stats.start + 1000 * u.s).toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin' }), ...u })) });
+const stillHtml = () => { const e = Object.entries(stillSummen()); return e.length ? '<h3>Unterdrückte Ansagen</h3><table><tr><td>Grund</td><td>Fälle · Sekunden</td></tr>' + e.sort((a, b) => b[1].sekunden - a[1].sekunden).map(([k, v]) => `<tr><td>${k}</td><td>${v.faelle} · ${v.sekunden}</td></tr>`).join('') + '</table>' : ''; };
 // Jede Ansage im Bericht: Uhrzeit, Satz, Auslöser, Messwerte, Sicherheit
 function merkeAnsage(e) {
   const d = new Date(); log.push({ utc: d.toISOString(), uhrzeit: d.toLocaleTimeString('de-DE', { timeZone: 'Europe/Berlin' }), s: +jetztS().toFixed(1), satz: e.text, ausloeser: null, werte: null, sicherheit: null, ...e, sicherheit: e.sicherheit == null ? null : +(+e.sicherheit).toFixed(2) });
@@ -480,7 +487,7 @@ async function mikroPruefen() { const A = rec; if (!A || !A.mix || !mikro || mik
 // Messwerte der Gangerkennung je Sekunde (nur mit Häkchen auf der Startseite, für den Bericht)
 // Jede Sekunde eine Zeile; fehlen die Gangwerte, steht der Grund dabei (z. B. "zu wenig Bilder": Gang braucht mindestens 2,5 B/s)
 // v2.0.12: dazu Mittel der Bilder seit der letzten Zeile: Konfidenz Pferd/Reiter (0–1, null = nicht gefunden), Boxgröße Pferd als Anteil der Bildhöhe/-breite, Bilder mit Paar/alle
-const MW_FELDER = ['s', 'gang', 'gang_grund', 'bps', 'zittern_ms', 'grund', 'pferd_conf', 'reiter_conf', 'box_h', 'box_b', 'bilder', 'paar_bilder', 'reiterin_laeufe', 'reiterin_sicher', 'reiterin_grund', 'ms_pferd_beine_kopf', 'ms_reiterin', 'ms_kontrolle', 'tempo5', 'tempo5_quer', 'tempo5_tiefe', 'bein_hz', 'bein_klar', 'bein_stimme', 'bein_bps', 'hand', 'kamera_dreh', 'drehrate', 'nase', 'blick', 'oberkoerper', 'handhoehe', 'fuss', 'handunruhe', 'seitlich_sicher', 'messtakt_stufe', 'ellbogen', 'zuegel_zupfen', 'takt_spanne_hz', 'takt_gleich', 'schieflage', 'neigung', 'gross_seitlich'];
+const MW_FELDER = ['s', 'gang', 'gang_grund', 'bps', 'zittern_ms', 'grund', 'pferd_conf', 'reiter_conf', 'box_h', 'box_b', 'bilder', 'paar_bilder', 'reiterin_laeufe', 'reiterin_sicher', 'reiterin_grund', 'ms_pferd_beine_kopf', 'ms_reiterin', 'ms_kontrolle', 'tempo5', 'tempo5_quer', 'tempo5_tiefe', 'bein_hz', 'bein_klar', 'bein_stimme', 'bein_bps', 'hand', 'kamera_dreh', 'drehrate', 'nase', 'blick', 'oberkoerper', 'handhoehe', 'fuss', 'handunruhe', 'seitlich_sicher', 'messtakt_stufe', 'ellbogen', 'zuegel_zupfen', 'takt_spanne_hz', 'takt_gleich', 'schieflage', 'neigung', 'gross_seitlich', 'unterdrueckt'];
 let mwOn = false, mw = [], mwT = [], mwA = null;
 const mwAcc = () => ({ n: 0, nB: 0, nR: 0, nSi: 0, cp: [], cr: [], bh: [], bw: [], gr: {}, dreh: [] });
 const mwMittel = a => a.length ? +(a.reduce((s, x) => s + x, 0) / a.length).toFixed(3) : null;
@@ -493,7 +500,7 @@ function messwerte(r) {
   const s = Math.floor(K ? planT() : r.t); if (s < 0 || (mw.length && s <= mw[mw.length - 1][0])) return;
   for (let x = mw.length ? mw[mw.length - 1][0] + 1 : s; x < s; x++) mw.push(MW_FELDER.map((f, i) => i === 0 ? x : f === 'grund' ? pauseSek.has(x) ? 'Messpause' : 'keine Auswertung' : null));
   const z = v => v === undefined || v === null ? null : +v.toFixed(3), m = r.m || {}, g = r.g2 || {}, b = r.bein || {}, tk = coach.sitz?.takt(r.gait), zs = bz ? sdOf(bz.sek) : null; if (bz) bz.sek = []; mwA = null;
-  mw.push([s, r.gait || null, g.warum ?? null, g.bps ?? null, zs == null ? null : Math.round(zs * 1000), !r.hb ? 'kein Pferd' : !r.paar ? 'kein Reiter' : null, mwMittel(A.cp), mwMittel(A.cr), mwMittel(A.bh), mwMittel(A.bw), A.n, A.nB, A.nR, A.nSi, Object.entries(A.gr).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null, zmMittel(msSek, 'eins'), zmMittel(msSek, 'reiterin'), zmMittel(msSek, 'pferd'), g.tempo ?? null, g.quer ?? null, g.tiefe ?? null, b.hz ?? null, b.klar ?? null, b.stimme ?? null, b.bps ?? null, r.bew?.hand ?? null, z(r.bew?.kam), mwMittel(A.dreh), z(m.ang), z(m.gaze), z(m.lean), z(m.hand), z(m.heel), z(m.wjit), coach.sitz?.sicher ?? null, MT?.stufe ?? null, z(m.elbow), z(m.flick), tk?.spanne ?? null, tk ? (tk.gleich ? 'gleichmäßig' : tk.ungleich ? 'ungleichmäßig' : 'unklar') : null, coach.sitz?.schief ?? null, z(lagLetzt?.neigung), grossSeitlich(r.hb, vid.videoWidth, vid.videoHeight) ? 1 : 0]); msSek = {};
+  mw.push([s, r.gait || null, g.warum ?? null, g.bps ?? null, zs == null ? null : Math.round(zs * 1000), !r.hb ? 'kein Pferd' : !r.paar ? 'kein Reiter' : null, mwMittel(A.cp), mwMittel(A.cr), mwMittel(A.bh), mwMittel(A.bw), A.n, A.nB, A.nR, A.nSi, Object.entries(A.gr).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null, zmMittel(msSek, 'eins'), zmMittel(msSek, 'reiterin'), zmMittel(msSek, 'pferd'), g.tempo ?? null, g.quer ?? null, g.tiefe ?? null, b.hz ?? null, b.klar ?? null, b.stimme ?? null, b.bps ?? null, r.bew?.hand ?? null, z(r.bew?.kam), mwMittel(A.dreh), z(m.ang), z(m.gaze), z(m.lean), z(m.hand), z(m.heel), z(m.wjit), coach.sitz?.sicher ?? null, MT?.stufe ?? null, z(m.elbow), z(m.flick), tk?.spanne ?? null, tk ? (tk.gleich ? 'gleichmäßig' : tk.ungleich ? 'ungleichmäßig' : 'unklar') : null, schiefSek.length ? +(schiefSek.reduce((a, b) => a + b, 0) / schiefSek.length).toFixed(1) : null, z(lagLetzt?.neigung), grossSeitlich(r.hb, vid.videoWidth, vid.videoHeight) ? 1 : 0, coach.sitz?.stillJetzt ?? null]); msSek = {}; schiefSek = [];
 }
 const mwData = () => mwOn ? { messwerte_felder: MW_FELDER, messwerte_je_s: mw } : {};
 let learnOn = false, learn = { samples: [], marks: [] }, lastSampleT = -9;
@@ -650,7 +657,7 @@ function stopSession() {
     '<h3>Häufigste Korrekturen</h3><table>' + Object.entries(cnt).sort((x, y) => y[1] - x[1]).map(([k, v]) => `<tr><td>${k}</td><td>${v}×</td></tr>`).join('') + '</table>' +
     '<h3>Verlauf (letzte Einheiten)</h3><table><tr><td>Datum</td><td>Punkte · hinter Senkr. · Min</td></tr>' + hist.slice(-8).reverse().map(h => `<tr><td>${h.d} (${h.src || 'Live'})${h.rating ? ' ★' + h.rating : ''}</td><td>${h.score ?? '–'} · ${h.behind ?? '–'} % · ${h.mins}</td></tr>`).join('') + '</table>' +
     (isL ? lessonHtml() : '<h3>Alle Ansagen</h3><table>' + log.map(l => `<tr><td>${l.code ? l.code + ' · ' : ''}${l.text}</td><td>${l.t} s</td></tr>`).join('') + '</table>') + minutenHtml();
-  $('rep').insertAdjacentHTML('beforeend', themenHtml() + (A ? '<div id="rep-auf"></div>' : '') + '<h3>War es hilfreich für die Reiterin?</h3><div id="rate" style="display:flex;gap:8px;flex-wrap:wrap">' + [1, 2, 3, 4, 5].map(n => `<button data-n="${n}">${n}</button>`).join('') + '</div><div id="rate-info" style="color:#9a958b;margin-top:6px">1 = gar nicht, 5 = sehr</div>');
+  $('rep').insertAdjacentHTML('beforeend', themenHtml() + stillHtml() + (A ? '<div id="rep-auf"></div>' : '') + '<h3>War es hilfreich für die Reiterin?</h3><div id="rate" style="display:flex;gap:8px;flex-wrap:wrap">' + [1, 2, 3, 4, 5].map(n => `<button data-n="${n}">${n}</button>`).join('') + '</div><div id="rate-info" style="color:#9a958b;margin-top:6px">1 = gar nicht, 5 = sehr</div>');
   lastSum = sum; lastHist = hist;
   $('rate').onclick = e => { const n = +e.target.dataset?.n; if (!n) return; sum.rating = n; try { localStorage.setItem(HK, JSON.stringify(hist)); } catch { } $('rate-info').textContent = 'Gespeichert: ' + n + ' von 5'; };
   const cur = { version: VERSION, summary: sum, bericht: $('rep').innerText, ansagen: log, lernmodus: learn, ...mwData(), ...zusatz(), ...bRep, sent: false }; lastData = cur; rec = null;
@@ -886,7 +893,7 @@ function lessonCorrection(msg, r) {
   if (!K.startPerf || K.paused) return;
   const t = planT(), art = msg[1] === 'c' ? 'korrektur' : msg[1] === 'p' && (K.rs || K.lek.frei(t)) ? 'lob' : msg[1] === 'info' && K.rs && K.lek.frei(t) ? 'gang' : null; if (!art) return;
   const n = sIdx[msg[0]], d = bufs[n]?.duration ?? 0.9 + msg[0].length * 0.07;
-  if (!K.lek.offer(t, msg[0], d, n || 'TTS', art)) return; // TTS = keine Tondatei, Sprachausgabe des Handys
+  if (!K.lek.offer(t, msg[0], d, n || 'TTS', art)) { stillMerken({ msg, t: r.t }, 'Plan oder Obergrenze je Minute'); return; } // TTS = keine Tondatei, Sprachausgabe des Handys
   if (playBuf(n) === null) tts(msg[0]);
   if (K.rs) coach.sitz.gesagt(msg, r.t); noteLesson(K.lek.log[K.lek.log.length - 1], msg[2] || { ausloeser: 'Messwerte', werte: snap(r), sicherheit: r.rider?.conf ?? r.riderAlt?.conf ?? null });
 }
