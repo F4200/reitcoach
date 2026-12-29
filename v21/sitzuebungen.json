@@ -1,6 +1,6 @@
 {
  "name": "Sitzübungen freies Reiten",
- "stand": "2026-12-28",
+ "stand": "2026-12-29",
  "hinweis": "Regeln: UEBUNG in core.js. ton = Datei in sounds/ ohne .mp3",
  "uebungen": [
   {
@@ -162,6 +162,46 @@
    "text": "Lass alles Schwere von deinen Schultern gleiten.",
    "ton": "u24",
    "dauer_s": 2.8
+  },
+  {
+   "id": "U25",
+   "gang": "jeder",
+   "thema": "Bein",
+   "text": "Lass dein Bein ganz lang werden.",
+   "ton": "u25",
+   "dauer_s": 2
+  },
+  {
+   "id": "U26",
+   "gang": "jeder",
+   "thema": "Absatz",
+   "text": "Lass dein Gewicht bis in den Absatz sinken.",
+   "ton": "u26",
+   "dauer_s": 2.68
+  },
+  {
+   "id": "U27",
+   "gang": "jeder",
+   "thema": "Ellbogen",
+   "text": "Deine Ellbogen hängen locker am Körper.",
+   "ton": "u27",
+   "dauer_s": 2.65
+  },
+  {
+   "id": "U28",
+   "gang": "jeder",
+   "thema": "Zügel",
+   "text": "Spür die weiche Verbindung zu ihrem Maul.",
+   "ton": "u28",
+   "dauer_s": 2.55
+  },
+  {
+   "id": "U29",
+   "gang": "jeder",
+   "thema": "Mitte",
+   "text": "Spür, ob du auf beiden Seiten gleich schwer sitzt.",
+   "ton": "u29",
+   "dauer_s": 3.24
   }
  ]
 }

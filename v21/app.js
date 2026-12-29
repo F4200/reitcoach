@@ -128,9 +128,9 @@ let voice = null, muted = false, busyUntil = 0, nSaid = 0, unlocked = false, sId
 // Web Audio: einmal per Fingertipp gestartet, danach dürfen Ansagen jederzeit kommen (iOS)
 try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { } // auch bei Stumm-Schalter
 const KZ_TEXT = { 'Jetzt ist es schon viel besser.': 'L24', 'Die Zügel ruhig dran lassen, nicht zupfen.': 'K01' }; // Korrektur-Satz -> Kürzel in index-kuerzel.json
-const TON_ERSATZ = { s49: 's49b', s88: 's88b', s115: 's115b', s117: 's117b', s32: 's32b', s37: 's37b', s25: 's110', s80: 's111', s81: 's112' }; // v2.2.2: alte Tondatei -> neue, nur in v21 (sounds/ und /unterricht/ bleiben unverändert)
+const TON_ERSATZ = { s49: 's49b', s88: 's88b', s115: 's115b', s117: 's117b', s32: 's32c', s37: 's37c', s25: 's110', s80: 's111', s81: 's112' }; // v2.2.2: alte Tondatei -> neue, nur in v21 (sounds/ und /unterricht/ bleiben unverändert)
 const KZ_ERSATZ = { L02: 'Genau so, das ist richtig.', L03: 'Toll, das sieht gut aus.' }; // Text dazu, damit Anzeige und Bericht zum Ton passen
-const TEXT_NEU = { 'Gut so!': 'Sehr gut, genau so weiter.', 'Schritt. Lob sie, Zügel hingeben.': 'Schritt. Du darfst sie loben, die Zügel ganz lang.', 'Halt. Lob sie.': 'Halt. Jetzt darfst du sie loben.', 'Zügel gleichmäßig dran lassen, nicht zupfen.': 'Die Zügel ruhig dran lassen, nicht zupfen.' }; // Satz aus core.js -> Satz der Tondatei (core.js bleibt unverändert)
+const TEXT_NEU = { 'Gut so!': 'Sehr gut, genau so weiter.', 'Schritt. Lob sie, Zügel hingeben.': 'Ihr seid jetzt im Schritt. Du darfst sie loben, die Zügel ganz lang.', 'Halt. Lob sie.': 'Jetzt steht ihr. Du darfst sie loben.', 'Zügel gleichmäßig dran lassen, nicht zupfen.': 'Die Zügel ruhig dran lassen, nicht zupfen.' }; // Satz aus core.js -> Satz der Tondatei (core.js bleibt unverändert)
 let UEBPLAN = null, actx = null, soundsReady = null, cur = null; const bufs = {}; let KZ = {}; // KZ: Kürzel (F01 …) -> Datei (s47 …)
 async function loadSounds() {
   try { const j = await (await fetch('../sounds/index.json')).json(); sIdx = j;
